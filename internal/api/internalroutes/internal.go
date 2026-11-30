@@ -50,6 +50,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /internal/pending", h.Handle(h.authorized(h.pending)))
 	mux.Handle("POST /internal/verdicts", h.Handle(h.authorized(h.verdicts)))
 	mux.Handle("POST /internal/calls", h.Handle(h.authorized(h.calls)))
+	mux.Handle("POST /internal/paused", h.Handle(h.authorized(h.paused)))
 }
 
 // authorized runs next only when the request carries the bearer token. Both sides are hashed first so the
@@ -212,6 +213,11 @@ func (h *Handler) verdicts(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// verdicts come from a pass where Claude answered, so it is not paused any more
+	if _, err := h.DB.ExecContext(ctx,
+		`DELETE FROM settings WHERE key IN ('review_paused_until', 'review_paused_at')`); err != nil {
+		return err
+	}
 	if yes > 0 && h.notifier != nil {
 		// a failed push is retried by the next fetch round: the match stays unnotified
 		if err := h.notifier.NotifyPending(ctx); err != nil {
@@ -222,6 +228,40 @@ func (h *Handler) verdicts(w http.ResponseWriter, r *http.Request) error {
 		h.notifyAll(ctx)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]int{"applied": applied, "ignored": len(in.Verdicts) - applied})
+	return nil
+}
+
+// paused records that Claude stopped answering because the plan's usage limit was reached, and when it resumes
+// when Claude Code said so. Only a timestamp is accepted, never Claude's own text.
+func (h *Handler) paused(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		ResumesAt *string `json:"resumes_at"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	until := ""
+	if in.ResumesAt != nil {
+		t, err := time.Parse(httpx.TSLayout, *in.ResumesAt)
+		if err != nil {
+			return httpx.ErrBadRequest("resumes_at must be a timestamp")
+		}
+		until = httpx.Stamp(t)
+	}
+	err := h.InTx(r.Context(), func(tx *sql.Tx) error {
+		for k, v := range map[string]string{"review_paused_until": until, "review_paused_at": httpx.Stamp(h.Now())} {
+			if _, err := tx.ExecContext(r.Context(),
+				`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	h.notifyAll(r.Context())
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

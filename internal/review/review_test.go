@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeServer is a stand-in for the internal API that records what it receives.
@@ -20,6 +21,7 @@ type fakeServer struct {
 	calls    int
 	verdicts []verdict
 	auths    []string
+	paused   []map[string]any
 }
 
 // start serves the fake and returns its URL.
@@ -47,6 +49,14 @@ func (f *fakeServer) start(t *testing.T) string {
 		f.verdicts = append(f.verdicts, body.Verdicts...)
 		f.mu.Unlock()
 		_, _ = w.Write([]byte(`{"applied":1,"ignored":0}`))
+	})
+	mux.HandleFunc("POST /internal/paused", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.paused = append(f.paused, body)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -111,7 +121,8 @@ func TestRun(t *testing.T) {
 		{name: "not json", pending: twoPairs, wantExec: true, wantCalls: 1, out: envelope("sorry, I cannot"), wantErr: true},
 		{
 			name: "claude error flag", pending: twoPairs, wantExec: true, wantCalls: 1, wantErr: true,
-			out: []byte(`{"is_error":true,"result":"rate limited"}`),
+			out:     []byte(`{"is_error":true,"result":"rate limited"}`),
+			wantLog: "review: Claude did not answer (usage limit?), 2 pairs wait",
 		},
 		{name: "exec fails", pending: twoPairs, wantExec: true, wantCalls: 1, execErr: errors.New("boom"), wantErr: true},
 	}
@@ -225,5 +236,62 @@ func TestBuildPromptUnknownPriceAndCeiling(t *testing.T) {
 	got = buildPrompt([]pair{p})
 	if !strings.Contains(got, "price: R$ 199,50") || !strings.Contains(got, "max price R$ 200,00") {
 		t.Errorf("known amounts missing:\n%s", got)
+	}
+}
+
+func TestParseReset(t *testing.T) {
+	now := time.Date(2026, 11, 30, 19, 10, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		give string
+		want string // RFC 3339 in UTC, "" for none
+	}{
+		{"unix seconds", "Claude AI usage limit reached|1796072400", "2026-11-30T21:00:00Z"},
+		{"clock with zone, later today", "You've hit your 5-hour limit · resets 9:40pm (UTC)", "2026-11-30T21:40:00Z"},
+		{"clock already past means tomorrow", "You've hit your limit · resets 6:40pm (UTC)", "2026-12-01T18:40:00Z"},
+		{"hour only, IANA zone", "limit reached, resets 8pm (America/Sao_Paulo)", "2026-11-30T23:00:00Z"},
+		{"no zone means UTC", "resets 11pm", "2026-11-30T23:00:00Z"},
+		{"unknown zone means UTC", "resets 11pm (Mars/Olympus)", "2026-11-30T23:00:00Z"},
+		{"nothing to read", "rate limited", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ""
+			if r, ok := parseReset(tt.give, now); ok {
+				got = r.UTC().Format(time.RFC3339)
+			}
+			if got != tt.want {
+				t.Errorf("parseReset(%q) = %q, want %q", tt.give, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunReportsAPauseOnTheUsageLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want any
+	}{
+		{"with a reset time", `{"is_error":true,"result":"You've hit your limit · resets 9:40pm (UTC)"}`, "2026-11-30T21:40:00Z"},
+		{"without one", `{"is_error":true,"result":"usage limit reached"}`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeServer{pending: twoPairs}
+			err := Run(context.Background(), Options{
+				BaseURL: f.start(t), Token: "tok",
+				Now: func() time.Time { return time.Date(2026, 11, 30, 19, 10, 0, 0, time.UTC) },
+				Exec: func(context.Context, string, string, string, ...string) ([]byte, error) {
+					return []byte(tt.out), errors.New("exit status 1")
+				},
+			})
+			if err == nil {
+				t.Fatal("Run returned nil for a usage limit")
+			}
+			if len(f.paused) != 1 || len(f.paused[0]) != 1 || f.paused[0]["resumes_at"] != tt.want {
+				t.Fatalf("paused = %v, want one {resumes_at: %v}", f.paused, tt.want)
+			}
+		})
 	}
 }
