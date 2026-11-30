@@ -26,7 +26,7 @@ func runReview(ctx context.Context, args []string, getenv func(string) string, e
 	if base == "" {
 		base = defaultInternalURL
 	}
-	return review.Run(ctx, review.Options{BaseURL: base, Token: token, Exec: exec})
+	return review.Run(ctx, review.Options{BaseURL: base, Token: token, Exec: exec, Log: os.Stdout})
 }
 
 // reviewMain runs `ofertas review` with the process environment and returns its error.
