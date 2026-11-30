@@ -118,6 +118,25 @@ func TestListFilters(t *testing.T) {
 	}
 }
 
+func TestReviewExcludesPausedTopics(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	app.Exec(`UPDATE topics SET paused = 1 WHERE id = 1`)
+	var out listResponse
+	ana.Do("GET", "/api/deals?status=review", nil, 200, &out)
+	if len(out.Deals) != 0 {
+		t.Errorf("review list has %d deals of a paused topic, want 0", len(out.Deals))
+	}
+	if out.ReviewCount != 0 {
+		t.Errorf("review_count = %d, want 0 while the topic is paused", out.ReviewCount)
+	}
+	app.Exec(`UPDATE topics SET paused = 0 WHERE id = 1`)
+	ana.Do("GET", "/api/deals?status=review", nil, 200, &out)
+	if len(out.Deals) != 1 || out.ReviewCount != 1 {
+		t.Errorf("after resuming: %d deals, review_count %d, want 1 and 1", len(out.Deals), out.ReviewCount)
+	}
+}
+
 func TestListRejectsBadFilters(t *testing.T) {
 	_, ana := newApp(t)
 	for _, q := range []string{"?status=x", "?topic=abc", "?topic=0"} {

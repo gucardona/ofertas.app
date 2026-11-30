@@ -89,7 +89,7 @@ type pendingPair struct {
 	Topic   pendingTopic `json:"topic"`
 }
 
-// pending hands out up to 50 "maybe" pairs, oldest first, that were never issued or were issued more than an
+// pending hands out up to 50 "maybe" pairs of topics that are not paused, leaving out hidden matches, oldest first, that were never issued or were issued more than an
 // hour ago, and records the moment they were issued. Nothing is handed out once today's cap of calls is used.
 func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -106,7 +106,8 @@ func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 			 FROM matches m
 			 JOIN deals d ON d.id = m.deal_id
 			 JOIN topics t ON t.id = m.topic_id
-			 WHERE m.verdict = 'maybe' AND (m.review_issued_at IS NULL OR m.review_issued_at < ?)
+			 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0
+			   AND (m.review_issued_at IS NULL OR m.review_issued_at < ?)
 			 ORDER BY m.created_at, m.deal_id, m.topic_id LIMIT ?`,
 			httpx.Stamp(now.Add(-issueWindow)), pendingLimit)
 		if err != nil {

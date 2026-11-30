@@ -161,6 +161,26 @@ func TestPendingPayloadAndIssuing(t *testing.T) {
 	}
 }
 
+func TestPendingSkipsHiddenMatchesAndPausedTopics(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 3)
+	app.Exec(`UPDATE matches SET hidden_at = ? WHERE deal_id = 1`, at(time.Minute))
+	var out pendingBody
+	app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+	if len(out.Pairs) != 2 || out.Pairs[0].DealID != 2 {
+		t.Fatalf("pairs = %+v, want deals 2 and 3 only", out.Pairs)
+	}
+	app.Exec(`UPDATE matches SET review_issued_at = NULL`)
+	app.Exec(`UPDATE topics SET paused = 1`)
+	app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+	if len(out.Pairs) != 0 {
+		t.Fatalf("%d pairs of a paused topic handed out, want 0", len(out.Pairs))
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE review_issued_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d pairs marked issued although none was handed out", n)
+	}
+}
+
 func TestPendingLimitsToFiftyAndOnlyMaybe(t *testing.T) {
 	app := newApp(t, nil)
 	seed(app, 55)
