@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,6 +167,11 @@ func parseMessage(msg *xhtml.Node, id int64) (Post, bool) {
 		Coupon:   ParseCoupon(text),
 		URL:      pickURL(lines),
 	}
+	if photo := find(msg, func(n *xhtml.Node) bool {
+		return n.Type == xhtml.ElementNode && hasClass(n, "tgme_widget_message_photo_wrap")
+	}); photo != nil {
+		p.Image = ImageURL(backgroundImage(attr(photo, "style")))
+	}
 	if tm := find(msg, func(n *xhtml.Node) bool { return n.Type == xhtml.ElementNode && n.Data == "time" }); tm != nil {
 		if at, err := time.Parse(time.RFC3339, attr(tm, "datetime")); err == nil {
 			p.PostedAt = at.UTC()
@@ -242,4 +248,15 @@ func find(n *xhtml.Node, match func(*xhtml.Node) bool) *xhtml.Node {
 		}
 	}
 	return nil
+}
+
+// _backgroundImage finds the URL in a style attribute's background-image:url('...').
+var _backgroundImage = regexp.MustCompile(`background-image:\s*url\(['"]?([^'")]+)['"]?\)`)
+
+// backgroundImage returns the background-image URL of a style attribute, or "".
+func backgroundImage(style string) string {
+	if m := _backgroundImage.FindStringSubmatch(style); m != nil {
+		return m[1]
+	}
+	return ""
 }

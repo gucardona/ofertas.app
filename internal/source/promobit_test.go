@@ -89,7 +89,7 @@ func TestPromobitFetchFixture(t *testing.T) {
 				t.Fatalf("offer %s missing", tt.giveID)
 			}
 			want := tt.want
-			want.Text = gotPost.Text
+			want.Text, want.Image = gotPost.Text, gotPost.Image // images: TestPromobitPostImage
 			if gotPost != want {
 				t.Errorf("post = %+v\nwant   %+v", gotPost, want)
 			}

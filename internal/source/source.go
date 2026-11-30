@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -43,6 +45,8 @@ type Post struct {
 	URL string
 	// Store is known for Promobit (storeName) and empty for Telegram.
 	Store string
+	// Image is the product photo, an https URL on a source's image host (see ImageURL); empty when there is none.
+	Image string
 	// PostedAt is when the source published the post; zero when unknown.
 	PostedAt time.Time
 }
@@ -99,4 +103,23 @@ func get(ctx context.Context, c *http.Client, rawURL string) ([]byte, error) {
 		return nil, ErrBodyTooLarge
 	}
 	return body, nil
+}
+
+// _imageHosts are the hosts product photos may come from: Telegram's CDNs and Promobit's image server. A photo from
+// anywhere else is dropped, so a post cannot put a tracking pixel in the digest.
+var _imageHosts = []string{".telesco.pe", ".cdn-telegram.org", ".telegram-cdn.org", "i.promobit.com.br"}
+
+// ImageURL returns raw when it is an https URL on one of the sources' image hosts, and "" otherwise.
+func ImageURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, h := range _imageHosts {
+		if host == strings.TrimPrefix(h, ".") || (strings.HasPrefix(h, ".") && strings.HasSuffix(host, h)) {
+			return raw
+		}
+	}
+	return ""
 }
