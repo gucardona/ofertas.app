@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // TestRematch checks which deals a topic is matched against, and that the matches of the last 24 hours are pushed
@@ -75,6 +76,30 @@ func TestRematchTopicChanges(t *testing.T) {
 	}
 	if got := str(t, e.db, `SELECT verdict FROM matches WHERE deal_id = 2`); got != "yes" {
 		t.Errorf("claude verdict = %q, want yes", got)
+	}
+}
+
+// TestManualVerdictSurvivesTheRules checks that a fetch-time rules verdict never overwrites a manual decision.
+func TestManualVerdictSurvivesTheRules(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	exec(t, e.db, `INSERT INTO deals (product_key, title, url, first_seen_at) VALUES ('k1', 'TV LG OLED C6', 'https://x/1', ?)`,
+		_now.Add(-time.Hour).Format(timeLayout))
+	topic := e.addTopic(t, "TV", false, false, 0, "oled", "c6", "lg", "evo") // 3 of 4 terms: maybe
+	if err := e.Rematch(context.Background(), topic); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(t, e.db, `SELECT verdict FROM matches WHERE deal_id = 1`); got != "maybe" {
+		t.Fatalf("rules verdict = %q, want maybe", got)
+	}
+	exec(t, e.db, `UPDATE matches SET verdict = 'no', manual_at = ? WHERE deal_id = 1`, _now.Format(timeLayout))
+	exec(t, e.db, `DELETE FROM topic_terms WHERE term = 'evo'`) // now the rules would say yes
+
+	if err := e.Rematch(context.Background(), topic); err != nil {
+		t.Fatal(err)
+	}
+	if got := str(t, e.db, `SELECT verdict FROM matches WHERE deal_id = 1`); got != "no" {
+		t.Errorf("verdict after the rules ran again = %q, want the manual no", got)
 	}
 }
 

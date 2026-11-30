@@ -107,8 +107,11 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 2 {
-		t.Errorf("user_version = %d, want latest %d (2)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 3 {
+		t.Errorf("user_version = %d, want latest %d (3)", v, latestVersion())
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('matches') WHERE name = 'manual_at'`); n != 1 {
+		t.Error("matches.manual_at missing on a new database")
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'ended_at'`); n != 1 {
 		t.Error("deals.ended_at missing on a new database")
@@ -461,8 +464,8 @@ func TestMigration0002KeepsDealsAndAddsEndedAt(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	defer func() { _ = d.Close() }()
-	if v := count(t, d, `PRAGMA user_version`); v != 2 {
-		t.Errorf("user_version = %d, want 2", v)
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() {
+		t.Errorf("user_version = %d, want %d", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM deals WHERE id = 1 AND title = 'TV LG OLED C6' AND ended_at IS NULL`); n != 1 {
 		t.Error("the deal did not survive the migration with ended_at empty")

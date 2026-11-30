@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { api } from "./client";
-import type { Collect, DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
+import type { Collect, Review, DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
 
 // Every query of the app's data (deals, topics, sources) has a key that starts with "data", so a single
 // invalidation refreshes all of it.
@@ -105,3 +105,7 @@ export const useCollect = (runningMs: number, idleMs: number) =>
     queryFn: () => api.get<Collect>("/collect"),
     refetchInterval: (q) => (q.state.data?.running ? runningMs : idleMs),
   });
+
+/** Whether Claude is reviewing, for the note on top of "Em análise". */
+export const useReview = (enabled: boolean) =>
+  useQuery({ queryKey: ["data", "review"], queryFn: () => api.get<Review>("/review"), enabled, refetchInterval: 60_000 });

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"ofertas/internal/api/httpx"
 	"ofertas/internal/notify"
@@ -37,6 +38,7 @@ func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.H
 	mux.Handle("GET /api/settings", user(h.get))
 	mux.Handle("PUT /api/settings", user(h.put))
 	mux.Handle("POST /api/settings/ntfy-test", user(h.ntfyTest))
+	mux.Handle("GET /api/review", user(h.review))
 }
 
 // settingsDTO is what Ajustes shows. The last two fields tell whether the server has pushes and the e-mail
@@ -162,5 +164,52 @@ func (h *Handler) ntfyTest(w http.ResponseWriter, r *http.Request) error {
 			Message: "Não foi possível enviar a notificação de teste."}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return nil
+}
+
+// reviewDTO says whether Claude is reviewing the deals under review, and if not, why and until when.
+type reviewDTO struct {
+	// State is "ok", "cap" (today's calls are used up) or "plan_limit" (Claude stopped answering).
+	State string `json:"state"`
+	// ResumesAt is when Claude comes back: the next local midnight for "cap", the reset Claude Code reported for
+	// "plan_limit" (null when it reported none), null for "ok".
+	ResumesAt  *string `json:"resumes_at"`
+	CallsToday int     `json:"calls_today"`
+	DailyCap   int     `json:"daily_cap"`
+}
+
+// review returns the state of the Claude review, for the "Em análise" tab.
+func (h *Handler) review(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	out := reviewDTO{State: "ok", DailyCap: h.Cfg.ReviewDailyCap}
+	err := h.DB.QueryRowContext(ctx, `SELECT calls FROM review_calls WHERE day = ?`, h.Today()).Scan(&out.CallsToday)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	now := h.Now().UTC()
+
+	var until string
+	err = h.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'review_paused_until'`).Scan(&until)
+	switch {
+	case err == nil:
+		if until == "" {
+			out.State = "plan_limit"
+		} else if t, perr := time.Parse(httpx.TSLayout, until); perr == nil && t.After(now) {
+			out.State, out.ResumesAt = "plan_limit", &until
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+
+	if out.State == "ok" && out.DailyCap > 0 && out.CallsToday >= out.DailyCap {
+		loc := h.Cfg.Location
+		if loc == nil {
+			loc = time.UTC
+		}
+		local := now.In(loc)
+		midnight := httpx.Stamp(time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc))
+		out.State, out.ResumesAt = "cap", &midnight
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }

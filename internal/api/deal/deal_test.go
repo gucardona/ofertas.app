@@ -230,3 +230,74 @@ func TestHideErrors(t *testing.T) {
 		t.Fatalf("anonymous: status %d, want 401", got)
 	}
 }
+
+func TestDecideByHand(t *testing.T) {
+	tests := []struct {
+		name       string
+		verdict    string
+		wantStatus string // the list deal 2 ends up in
+	}{
+		{name: "confirm", verdict: "yes", wantStatus: "confirmed"},
+		{name: "discard", verdict: "no", wantStatus: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, ana := newApp(t)
+			seed(app)
+			ana.Do("POST", "/api/matches/decide", map[string]any{"deal_id": 2, "topic_id": 1, "verdict": tt.verdict}, 204, nil)
+
+			in := func(status string) bool {
+				var out listResponse
+				ana.Do("GET", "/api/deals?status="+status, nil, 200, &out)
+				for _, d := range out.Deals {
+					if d.ID == 2 {
+						return true
+					}
+				}
+				return false
+			}
+			if in("review") {
+				t.Error("the deal is still under review")
+			}
+			if tt.wantStatus != "" && !in(tt.wantStatus) {
+				t.Errorf("the deal is not in %s", tt.wantStatus)
+			}
+			if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 2 AND manual_at IS NOT NULL`); n != 1 {
+				t.Error("the decision is not marked manual")
+			}
+			if len(app.Pushes().All()) != 0 {
+				t.Error("a manual confirm pushed; the person is looking at it already")
+			}
+
+			ana.Do("POST", "/api/matches/undecide", map[string]any{"deal_id": 2, "topic_id": 1}, 204, nil)
+			if !in("review") {
+				t.Error("undo did not put the deal back under review")
+			}
+		})
+	}
+}
+
+func TestDecideErrors(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	tests := []struct {
+		name string
+		body map[string]any
+		want int
+	}{
+		{"not under review", map[string]any{"deal_id": 1, "topic_id": 1, "verdict": "no"}, 404},
+		{"unknown pair", map[string]any{"deal_id": 9, "topic_id": 1, "verdict": "yes"}, 404},
+		{"other verdict", map[string]any{"deal_id": 2, "topic_id": 1, "verdict": "maybe"}, 400},
+		{"no ids", map[string]any{"verdict": "yes"}, 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ana.Status("POST", "/api/matches/decide", tt.body); got != tt.want {
+				t.Errorf("status %d, want %d", got, tt.want)
+			}
+		})
+	}
+	if got := ana.Status("POST", "/api/matches/undecide", map[string]any{"deal_id": 1, "topic_id": 1}); got != 404 {
+		t.Errorf("undecide on a rules verdict: status %d, want 404", got)
+	}
+}

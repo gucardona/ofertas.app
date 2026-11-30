@@ -83,12 +83,13 @@ type execer interface {
 }
 
 // upsertMatch records the rules verdict v of topic topicID about a deal. A verdict decided by Claude is never
-// changed. A "no" is only written over an existing row: a pair with no row and a "no" needs none. A pair that
+// changed, and neither is a manual one (manual_at). A "no" is only written over an existing row: a pair with no row and a "no" needs none. A pair that
 // was already notified stays notified.
 func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.Verdict, now string) error {
 	if v == match.No {
 		if _, err := q.ExecContext(ctx,
-			`UPDATE matches SET verdict = 'no' WHERE deal_id = ? AND topic_id = ? AND decided_by = 'rules' AND verdict <> 'no'`,
+			`UPDATE matches SET verdict = 'no'
+			 WHERE deal_id = ? AND topic_id = ? AND decided_by = 'rules' AND manual_at IS NULL AND verdict <> 'no'`,
 			dealID, topicID); err != nil {
 			return fmt.Errorf("radar: update match: %w", err)
 		}
@@ -98,7 +99,7 @@ func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.V
 		`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at)
 		 VALUES (?, ?, ?, 'rules', ?)
 		 ON CONFLICT (deal_id, topic_id) DO UPDATE SET verdict = excluded.verdict
-		 WHERE matches.decided_by = 'rules' AND matches.verdict <> excluded.verdict`,
+		 WHERE matches.decided_by = 'rules' AND matches.manual_at IS NULL AND matches.verdict <> excluded.verdict`,
 		dealID, topicID, string(v), now); err != nil {
 		return fmt.Errorf("radar: upsert match: %w", err)
 	}

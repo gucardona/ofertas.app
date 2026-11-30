@@ -500,3 +500,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 /* ---------- a deal that ended (struck out) or may have ended (dimmed) ---------- */
 .deal.ended .deal-title, .deal.ended .deal-price strong { text-decoration: line-through; }
 .deal.ended .deal-text, .deal.ended .deal-price, .deal.stale .deal-text, .deal.stale .deal-price { opacity: 0.55; }
+
+/* ---------- Em análise: Claude's pause and the manual decision ---------- */
+.review-note { margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface); color: var(--ink); font-size: 14px; }
+.deal .decide { display: flex; gap: 8px; margin-top: 8px; }

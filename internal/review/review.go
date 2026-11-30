@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,6 +36,53 @@ type Options struct {
 	Exec Exec
 	// Log receives one line per pass that calls Claude or meets the daily cap; nothing when nil.
 	Log io.Writer
+	// Now returns the current time, used to read a reset time such as "resets 6:40pm"; time.Now when nil.
+	Now func() time.Time
+}
+
+// _resetUnix finds a reset time written as unix seconds after a bar, as in "usage limit reached|1796072400".
+var _resetUnix = regexp.MustCompile(`\|(\d{10})\b`)
+
+// _resetClock finds a reset time written as a clock, as in "resets 6:40pm (UTC)" or "resets 8pm (America/Sao_Paulo)".
+var _resetClock = regexp.MustCompile(`(?i)resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?`)
+
+// parseReset reads when Claude Code says the usage limit resets, from the text of its error. A clock time is the next
+// such time after now, in the zone it names (UTC when none or unknown). It reports false when there is none.
+func parseReset(text string, now time.Time) (time.Time, bool) {
+	if m := _resetUnix.FindStringSubmatch(text); m != nil {
+		sec, err := strconv.ParseInt(m[1], 10, 64)
+		if err == nil {
+			return time.Unix(sec, 0).UTC(), true
+		}
+	}
+	m := _resetClock.FindStringSubmatch(text)
+	if m == nil {
+		return time.Time{}, false
+	}
+	hour, _ := strconv.Atoi(m[1])
+	minute := 0
+	if m[2] != "" {
+		minute, _ = strconv.Atoi(m[2])
+	}
+	if hour < 1 || hour > 12 || minute > 59 {
+		return time.Time{}, false
+	}
+	hour %= 12
+	if strings.EqualFold(m[3], "pm") {
+		hour += 12
+	}
+	loc := time.UTC
+	if m[4] != "" {
+		if l, err := time.LoadLocation(m[4]); err == nil {
+			loc = l
+		}
+	}
+	local := now.In(loc)
+	at := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+	if !at.After(now) {
+		at = at.AddDate(0, 0, 1)
+	}
+	return at.UTC(), true
 }
 
 // pair is one pending (deal, topic) decision, as the internal API returns it.
@@ -70,7 +119,8 @@ func DefaultExec(ctx context.Context, dir, stdin, name string, args ...string) (
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("review: %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+		// keep stdout: on an error claude -p still prints its JSON envelope, which says why
+		return out, fmt.Errorf("review: %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -85,6 +135,10 @@ func Run(ctx context.Context, opts Options) error {
 		opts.Exec = DefaultExec
 	}
 	opts.BaseURL = strings.TrimRight(opts.BaseURL, "/")
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 
 	var pending struct {
 		Pairs      []pair `json:"pairs"`
@@ -106,18 +160,32 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	out, err := runClaude(ctx, opts.Exec, buildPrompt(pending.Pairs))
-	if err != nil {
-		return err
+	out, runErr := runClaude(ctx, opts.Exec, buildPrompt(pending.Pairs))
+	if runErr != nil && len(out) == 0 {
+		return runErr
 	}
 	var env struct {
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
 	}
 	if err := json.Unmarshal(out, &env); err != nil {
+		if runErr != nil {
+			return runErr
+		}
 		return fmt.Errorf("review: claude envelope: %w", err)
 	}
 	if env.IsError {
+		// Claude stopped answering, most likely the plan's usage limit: tell the app when it comes back, sending only
+		// the parsed time, never Claude's text.
+		var resumes *string
+		if at, ok := parseReset(env.Result, now()); ok {
+			s := at.Format(time.RFC3339)
+			resumes = &s
+		}
+		if err := call(ctx, opts, http.MethodPost, "/internal/paused", map[string]*string{"resumes_at": resumes}, nil); err != nil {
+			logf(opts.Log, "review: could not report the pause: %v", err)
+		}
+		logf(opts.Log, "review: Claude did not answer (usage limit?), %s wait", plural(len(pending.Pairs), "pair", "pairs"))
 		return fmt.Errorf("review: claude reported an error: %s", env.Result)
 	}
 	got, err := parseVerdicts(env.Result)
@@ -193,7 +261,7 @@ func call(ctx context.Context, opts Options, method, path string, body, out any)
 		return fmt.Errorf("review: %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("review: %s: status %d", path, resp.StatusCode)
 	}
 	if out == nil {

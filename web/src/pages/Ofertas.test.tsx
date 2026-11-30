@@ -16,13 +16,14 @@ const deal = (over: Partial<Deal> = {}): Deal => ({
 
 const source = (over: Partial<Source> = {}): Source => ({ id: 1, kind: "telegram", name: "VRL", handle: "vrl", enabled: true, last_fetch_at: minutesAgo(3), last_error: "", deals_30d: 4, exclusive_30d: 1, ...over });
 
-interface Data { topics?: Topic[]; deals?: Deal[]; review?: Deal[]; reviewCount?: number; sources?: Source[] }
-function api({ topics = [gpu, ssd], deals = [], review = [], reviewCount = review.length, sources = [source()] }: Data = {}) {
+interface Data { topics?: Topic[]; deals?: Deal[]; review?: Deal[]; reviewCount?: number; sources?: Source[]; reviewState?: object }
+function api({ topics = [gpu, ssd], deals = [], review = [], reviewCount = review.length, sources = [source()], reviewState = { state: "ok", resumes_at: null, calls_today: 0, daily_cap: 60 } }: Data = {}) {
   return mockFetch((url, init) => {
     if (init.method === "POST") return { status: 204 };
     if (url === "/api/topics") return { body: { topics } };
     if (url === "/api/sources") return { body: { sources } };
     if (url === "/api/collect") return { body: { enabled: true, running: false, last_run_at: "2026-11-30T11:58:00Z", next_run_at: "2026-11-30T12:03:00Z" } };
+    if (url === "/api/review") return { body: reviewState };
     if (url.startsWith("/api/deals")) return { body: { deals: url.includes("status=review") ? review : deals, review_count: reviewCount } };
     return {};
   });
@@ -172,6 +173,54 @@ describe("Ofertas", () => {
     await user.click(screen.getByRole("button", { name: "SSD" }));
     expect(screen.getByRole("button", { name: "SSD" }).getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect(dealCalls(fetch)).toContain("/api/deals?status=confirmed&topic=8"));
+  });
+
+  it("under review, says Claude used today's calls and comes back at midnight", async () => {
+    const user = userEvent.setup();
+    api({ review: [deal({ id: 2 })], reviewCount: 1, reviewState: { state: "cap", resumes_at: "2026-12-01T03:00:00Z", calls_today: 60, daily_cap: 60 } });
+    renderApp(<Ofertas />, appCtx());
+    await user.click(await screen.findByRole("button", { name: "Em análise (1)" }));
+    expect(await screen.findByText("O Claude já fez as 60 consultas de hoje. Ele volta à meia-noite. Enquanto isso, confirme ou descarte à mão.")).toBeTruthy();
+  });
+
+  it("under review, says Claude hit the plan's limit and when it comes back", async () => {
+    const user = userEvent.setup();
+    api({ review: [deal({ id: 2 })], reviewCount: 1, reviewState: { state: "plan_limit", resumes_at: "2026-11-30T15:40:00Z", calls_today: 3, daily_cap: 60 } });
+    renderApp(<Ofertas />, appCtx());
+    await user.click(await screen.findByRole("button", { name: "Em análise (1)" }));
+    const when = new Date("2026-11-30T15:40:00Z").toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    expect(await screen.findByText(`O Claude atingiu o limite do seu plano. Ele volta às ${when}. Enquanto isso, confirme ou descarte à mão.`)).toBeTruthy();
+  });
+
+  it("says nothing about Claude while it is working", async () => {
+    const user = userEvent.setup();
+    api({ review: [deal({ id: 2 })], reviewCount: 1 });
+    renderApp(<Ofertas />, appCtx());
+    await user.click(await screen.findByRole("button", { name: "Em análise (1)" }));
+    await screen.findByRole("button", { name: "Confirmar" });
+    expect(screen.queryByText(/O Claude/)).toBeNull();
+  });
+
+  it("confirms or discards a deal under review by hand, with Desfazer", async () => {
+    const user = userEvent.setup();
+    const fetch = api({ review: [deal({ id: 2, topic: { id: 7, name: "Placa de vídeo" } })], reviewCount: 1 });
+    const { toast } = renderApp(<Ofertas />, appCtx());
+    await user.click(await screen.findByRole("button", { name: "Em análise (1)" }));
+    await user.click(await screen.findByRole("button", { name: "Confirmar" }));
+    const decide = fetch.mock.calls.find(([u]) => u === "/api/matches/decide");
+    expect(decide && JSON.parse(decide[1]!.body as string)).toEqual({ deal_id: 2, topic_id: 7, verdict: "yes" });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Oferta confirmada", expect.objectContaining({ action: expect.objectContaining({ label: "Desfazer" }) })));
+
+    await user.click(screen.getByRole("button", { name: "Descartar" }));
+    await waitFor(() => expect(fetch.mock.calls.filter(([u]) => u === "/api/matches/decide").map(([, i]) => JSON.parse(i!.body as string).verdict)).toEqual(["yes", "no"]));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Oferta descartada", expect.anything()));
+  });
+
+  it("confirmed deals have no Confirmar or Descartar", async () => {
+    api({ deals: [deal()] });
+    renderApp(<Ofertas />, appCtx());
+    await screen.findByRole("link", { name: /Placa de vídeo RTX/ });
+    expect(screen.queryByRole("button", { name: "Confirmar" })).toBeNull();
   });
 
   it("the Em análise tab shows the count and lists the deals under review", async () => {

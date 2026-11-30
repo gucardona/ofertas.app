@@ -25,6 +25,8 @@ func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.H
 	mux.Handle("GET /api/deals", user(h.list))
 	mux.Handle("POST /api/matches/hide", user(h.hide))
 	mux.Handle("POST /api/matches/unhide", user(h.unhide))
+	mux.Handle("POST /api/matches/decide", user(h.decide))
+	mux.Handle("POST /api/matches/undecide", user(h.undecide))
 }
 
 // topicRef names the topic a deal matched.
@@ -154,6 +156,64 @@ func (h *Handler) setHidden(w http.ResponseWriter, r *http.Request, hide bool) e
 	}
 	res, err := h.DB.ExecContext(r.Context(), `UPDATE matches SET hidden_at = ? WHERE deal_id = ? AND topic_id = ?`,
 		at, in.DealID, in.TopicID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return httpx.ErrNotFoundMsg("Oferta não encontrada")
+	}
+	h.Mutated(r)
+	httpx.NoContent(w)
+	return nil
+}
+
+// decide records a person's verdict, "yes" or "no", on a match that is still under review. A "yes" is marked as
+// notified (the person is looking at it, so no push) and still goes to the next digest. Neither the rules nor
+// Claude change a manual decision afterwards.
+func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		DealID  int64  `json:"deal_id"`
+		TopicID int64  `json:"topic_id"`
+		Verdict string `json:"verdict"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if in.DealID <= 0 || in.TopicID <= 0 {
+		return httpx.ErrBadRequest("Informe a oferta e o tópico")
+	}
+	if in.Verdict != "yes" && in.Verdict != "no" {
+		return httpx.ErrBadRequest("Escolha confirmar ou descartar")
+	}
+	stamp := httpx.Stamp(h.Now())
+	res, err := h.DB.ExecContext(r.Context(),
+		`UPDATE matches SET verdict = ?, manual_at = ?,
+		   notified_at = CASE WHEN ? = 'yes' THEN COALESCE(notified_at, ?) ELSE notified_at END
+		 WHERE deal_id = ? AND topic_id = ? AND verdict = 'maybe'`,
+		in.Verdict, stamp, in.Verdict, stamp, in.DealID, in.TopicID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return httpx.ErrNotFoundMsg("Esta oferta não está mais em análise")
+	}
+	h.Mutated(r)
+	httpx.NoContent(w)
+	return nil
+}
+
+// undecide puts a manual decision back under review, for the "Desfazer" of the toast.
+func (h *Handler) undecide(w http.ResponseWriter, r *http.Request) error {
+	var in pair
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if in.DealID <= 0 || in.TopicID <= 0 {
+		return httpx.ErrBadRequest("Informe a oferta e o tópico")
+	}
+	res, err := h.DB.ExecContext(r.Context(),
+		`UPDATE matches SET verdict = 'maybe', manual_at = NULL, review_issued_at = NULL
+		 WHERE deal_id = ? AND topic_id = ? AND manual_at IS NOT NULL`, in.DealID, in.TopicID)
 	if err != nil {
 		return err
 	}

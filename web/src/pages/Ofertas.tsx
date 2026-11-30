@@ -1,17 +1,28 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api/client";
-import { useDeals, useSources, useTopics } from "../api/queries";
-import type { Deal, DealStatus, Topic } from "../api/types";
+import { useDeals, useReview, useSources, useTopics } from "../api/queries";
+import type { Deal, DealStatus, Review, Topic } from "../api/types";
 import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
-import { CollectBar } from "../features/collect/CollectBar";
+import { CollectBar, clockOf } from "../features/collect/CollectBar";
 import { DealRow } from "../features/deals/DealRow";
 import { TopicSheet } from "../features/topics/TopicSheet";
 import { useAction, useUndo } from "../hooks/useAction";
 import { since } from "../lib/time";
 import { Segmented } from "../ui/Segmented";
 import { useToast } from "../ui/Toast";
+
+/** What "Em análise" says while Claude is paused: why, when it comes back, and that the person can decide meanwhile. */
+export function reviewNote(r: Review | undefined, now = new Date()): string {
+  if (!r || r.state === "ok") return "";
+  const meanwhile = " Enquanto isso, confirme ou descarte à mão.";
+  if (r.state === "cap") return `O Claude já fez as ${r.daily_cap} consultas de hoje. Ele volta à meia-noite.${meanwhile}`;
+  if (!r.resumes_at) return `O Claude atingiu o limite do seu plano. Ele volta quando o limite renovar.${meanwhile}`;
+  const at = new Date(r.resumes_at);
+  const day = at.toDateString() === now.toDateString() ? "" : "amanhã ";
+  return `O Claude atingiu o limite do seu plano. Ele volta ${day}às ${clockOf(r.resumes_at)}.${meanwhile}`;
+}
 
 /** The matched deals, newest first: filter by topic (chips) and by Confirmadas | Em análise; hide what does not interest. */
 export function Ofertas() {
@@ -22,6 +33,7 @@ export function Ofertas() {
   const topicId = Number(params.get("t")) || 0;
   const status: DealStatus = params.get("s") === "analise" ? "review" : "confirmed";
   const deals = useDeals(topicId, status);
+  const reviewState = useReview(status === "review");
   const { run } = useAction();
   const toast = useToast();
   const undo = useUndo();
@@ -37,6 +49,12 @@ export function Ofertas() {
       action: undo(() => api.post("/matches/unhide", body)),
       more: { label: "Ajustar", run: () => setEditing(topics.data?.find((t) => t.id === d.topic.id) ?? null) },
     });
+  }
+
+  async function decide(d: Deal, verdict: "yes" | "no") {
+    const body = { deal_id: d.id, topic_id: d.topic.id };
+    if (!(await run(() => api.post("/matches/decide", { ...body, verdict })))) return;
+    toast(verdict === "yes" ? "Oferta confirmada" : "Oferta descartada", { action: undo(() => api.post("/matches/undecide", body)) });
   }
 
   const lastFetch = (sources.data ?? []).map((s) => s.last_fetch_at).filter((t): t is string => !!t).sort().at(-1);
@@ -85,7 +103,15 @@ export function Ofertas() {
             </p>
           </div>
         ) : (
-          <ul className="deals list-group">{list.map((d) => <DealRow key={`${d.id}-${d.topic.id}`} deal={d} review={status === "review"} showTopic={topicId === 0} onHide={(x) => void hide(x)} />)}</ul>
+          <>
+            {status === "review" && reviewNote(reviewState.data) && <p className="review-note" role="status">{reviewNote(reviewState.data)}</p>}
+            <ul className="deals list-group">
+              {list.map((d) => (
+                <DealRow key={`${d.id}-${d.topic.id}`} deal={d} review={status === "review"} showTopic={topicId === 0}
+                  onHide={(x) => void hide(x)} onDecide={(x, v) => void decide(x, v)} />
+              ))}
+            </ul>
+          </>
         )}
       </>
     );

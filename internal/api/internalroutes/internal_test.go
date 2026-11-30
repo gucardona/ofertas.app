@@ -381,3 +381,69 @@ func TestCallsCountTheLocalDay(t *testing.T) {
 		t.Errorf("unknown field: status %d, want 400", got)
 	}
 }
+
+// pauseOf returns the stored pause: until and at, empty when not paused.
+func pauseOf(t *testing.T, app *apitest.App) (until, at string, paused bool) {
+	t.Helper()
+	rows, err := app.Server().DB.Query(`SELECT key, value FROM settings WHERE key IN ('review_paused_until', 'review_paused_at')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // test
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		paused = true
+		if k == "review_paused_until" {
+			until = v
+		} else {
+			at = v
+		}
+	}
+	return until, at, paused
+}
+
+func TestPausedIsRecordedAndClearedByVerdicts(t *testing.T) {
+	tests := []struct {
+		name       string
+		give       map[string]any
+		wantStatus int
+		wantUntil  string
+	}{
+		{name: "with the reset time", give: map[string]any{"resumes_at": "2026-11-30T21:40:00Z"}, wantStatus: 204, wantUntil: "2026-11-30T21:40:00Z"},
+		{name: "reset time unknown", give: map[string]any{"resumes_at": nil}, wantStatus: 204, wantUntil: ""},
+		{name: "not a timestamp", give: map[string]any{"resumes_at": "6:40pm"}, wantStatus: 400},
+		{name: "free text is refused", give: map[string]any{"resumes_at": nil, "message": "limit"}, wantStatus: 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newApp(t, nil)
+			if got := app.Internal(apitest.InternalToken, "POST", "/internal/paused", tt.give, nil); got != tt.wantStatus {
+				t.Fatalf("status %d, want %d", got, tt.wantStatus)
+			}
+			until, at, paused := pauseOf(t, app)
+			if tt.wantStatus != 204 {
+				if paused {
+					t.Error("a refused request stored a pause")
+				}
+				return
+			}
+			if !paused || until != tt.wantUntil || at != httpx.Stamp(now) {
+				t.Fatalf("pause = %q at %q (%v), want %q at %q", until, at, paused, tt.wantUntil, httpx.Stamp(now))
+			}
+			app.Internal(apitest.InternalToken, "POST", "/internal/verdicts", map[string]any{"verdicts": []verdict{}}, nil)
+			if _, _, paused := pauseOf(t, app); paused {
+				t.Error("verdicts from a working pass did not clear the pause")
+			}
+		})
+	}
+}
+
+func TestPausedNeedsTheToken(t *testing.T) {
+	app := newApp(t, nil)
+	if got := app.Internal("wrong-token-wrong-token-wrong-token", "POST", "/internal/paused", map[string]any{"resumes_at": nil}, nil); got != 401 {
+		t.Errorf("status %d, want 401", got)
+	}
+}
