@@ -44,9 +44,9 @@ func main() {
 	}
 }
 
-// startRadar starts the fetch loop and the digest loop, which stop when ctx is cancelled. Pushes and the digest
-// are off when ntfy or SMTP are not configured.
-func startRadar(ctx context.Context, d *sql.DB, cfg config.Config, log *slog.Logger) {
+// newRadar builds the radar the API and the background jobs share. Pushes and the digest are off when ntfy or
+// SMTP are not configured.
+func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 	r := &radar.Radar{
 		DB:       d,
 		Resolver: &dedup.Resolver{DB: d, Now: time.Now},
@@ -60,8 +60,42 @@ func startRadar(ctx context.Context, d *sql.DB, cfg config.Config, log *slog.Log
 	if cfg.DigestEnabled() {
 		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPUser, To: cfg.DigestTo}
 	}
-	go r.Loop(ctx, cfg.PollInterval)
-	go r.DigestLoop(ctx)
+	return r
+}
+
+// serveAll serves every server until ctx is cancelled or one of them fails, then shuts all of them down
+// gracefully and returns the first failure. A server that was shut down is not a failure.
+func serveAll(ctx context.Context, log *slog.Logger, servers ...*http.Server) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() {
+			err := srv.ListenAndServe()
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+			errs <- err
+		}()
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		for _, srv := range servers {
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				log.Error("shut down the server", "addr", srv.Addr, "err", err)
+			}
+		}
+	}()
+	var first error
+	for range servers {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+			cancel()
+		}
+	}
+	return first
 }
 
 // run loads the configuration, opens the database and serves HTTP until SIGINT or SIGTERM,
@@ -81,31 +115,32 @@ func run(log *slog.Logger) error {
 	defer func() { _ = d.Close() }()
 
 	bus := events.New()
-	srv := api.New(d, cfg, bus, log)
+	r := newRadar(d, cfg, log)
+	srv := api.New(d, cfg, bus, log, api.WithRadar(r))
 
 	go srv.Housekeeping(ctx, time.Hour)
 	if cfg.Collect {
-		startRadar(ctx, d, cfg, log)
+		go r.Loop(ctx, cfg.PollInterval)
+		go r.DigestLoop(ctx)
 	}
 
-	httpSrv := &http.Server{
+	servers := []*http.Server{{
 		Addr:              cfg.Addr,
 		Handler:           srv.Routes(web.Dist()),
 		ReadHeaderTimeout: 10 * time.Second,
 		// no WriteTimeout: SSE connections stay open indefinitely
+	}}
+	// The internal listener, for `ofertas review`, exists only when a token is set.
+	if cfg.InternalToken != "" {
+		servers = append(servers, &http.Server{
+			Addr:              cfg.InternalAddr,
+			Handler:           srv.InternalRoutes(),
+			ReadHeaderTimeout: 10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+		})
+		log.Info("internal listener", "addr", cfg.InternalAddr)
 	}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-			log.Error("shut down the server", "err", err)
-		}
-	}()
 
 	log.Info("listening", "addr", cfg.Addr, "version", version, "db", cfg.DBPath)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return serveAll(ctx, log, servers...)
 }
