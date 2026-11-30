@@ -64,6 +64,8 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_INTERNAL_TOKEN` | empty | bearer token of the internal listener, at least 32 characters. Empty turns the listener off |
 | `OFERTAS_POLL_INTERVAL` | `5m` | how often the sources are fetched (a Go duration, at least `1m`) |
 | `OFERTAS_REVIEW_DAILY_CAP` | `60` | the most Claude review calls in one day |
+| `OFERTAS_COLLECT` | `true` | `false` turns the background jobs off (no fetching, no pushes, no digest). Used by the end-to-end tests |
+| `OFERTAS_PUBLIC_URL` | empty | the public address of the app, such as `https://ofertas.example`. Used for the "Abrir no app" button of the pushes and the footer of the digest. Empty leaves those links out |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | ntfy server that receives the pushes |
 | `OFERTAS_NTFY_TOPIC` | empty | ntfy topic, at least 32 characters, random: it works as a password. Empty turns pushes off |
 | `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS |

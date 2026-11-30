@@ -9,7 +9,8 @@ import (
 	"ofertas/internal/api/httpx"
 )
 
-// Housekeeping removes expired sessions and old invite codes and ensures a daily backup, until ctx is cancelled.
+// Housekeeping removes expired sessions, old invite codes, deals older than 30 days that have no yes match and
+// short links older than 7 days, and ensures a daily backup, until ctx is cancelled.
 func (s *Server) Housekeeping(ctx context.Context, every time.Duration) {
 	run := func() {
 		now := s.Now().UTC()
@@ -19,6 +20,15 @@ func (s *Server) Housekeeping(ctx context.Context, every time.Duration) {
 		weekAgo := now.AddDate(0, 0, -7).Format(httpx.TSLayout)
 		if _, err := s.DB.ExecContext(ctx, `DELETE FROM invite_codes WHERE used_at <= ? OR expires_at <= ?`, weekAgo, weekAgo); err != nil && ctx.Err() == nil {
 			s.Log.Error("clean up invite codes", "err", err)
+		}
+		monthAgo := now.AddDate(0, 0, -30).Format(httpx.TSLayout)
+		if _, err := s.DB.ExecContext(ctx,
+			`DELETE FROM deals WHERE first_seen_at < ? AND NOT EXISTS (SELECT 1 FROM matches WHERE deal_id = deals.id AND verdict = 'yes')`,
+			monthAgo); err != nil && ctx.Err() == nil {
+			s.Log.Error("clean up deals", "err", err)
+		}
+		if _, err := s.DB.ExecContext(ctx, `DELETE FROM short_links WHERE resolved_at < ?`, weekAgo); err != nil && ctx.Err() == nil {
+			s.Log.Error("clean up short links", "err", err)
 		}
 		if db.LastBackupAge(s.Cfg.BackupDir, now) > 24*time.Hour {
 			if p, err := db.Backup(ctx, s.DB, s.Cfg.BackupDir, s.Cfg.BackupKeep, now); err != nil {

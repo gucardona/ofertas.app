@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,7 +18,10 @@ import (
 	"ofertas/internal/api"
 	"ofertas/internal/config"
 	"ofertas/internal/db"
+	"ofertas/internal/dedup"
 	"ofertas/internal/events"
+	"ofertas/internal/notify"
+	"ofertas/internal/radar"
 	"ofertas/web"
 )
 
@@ -40,6 +44,26 @@ func main() {
 	}
 }
 
+// startRadar starts the fetch loop and the digest loop, which stop when ctx is cancelled. Pushes and the digest
+// are off when ntfy or SMTP are not configured.
+func startRadar(ctx context.Context, d *sql.DB, cfg config.Config, log *slog.Logger) {
+	r := &radar.Radar{
+		DB:       d,
+		Resolver: &dedup.Resolver{DB: d, Now: time.Now},
+		Cfg:      cfg,
+		Now:      time.Now,
+		Log:      log,
+	}
+	if cfg.NtfyTopic != "" {
+		r.Ntfy = notify.Ntfy{Server: cfg.NtfyServer, Topic: cfg.NtfyTopic}
+	}
+	if cfg.DigestEnabled() {
+		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPUser, To: cfg.DigestTo}
+	}
+	go r.Loop(ctx, cfg.PollInterval)
+	go r.DigestLoop(ctx)
+}
+
 // run loads the configuration, opens the database and serves HTTP until SIGINT or SIGTERM,
 // then shuts down gracefully.
 func run(log *slog.Logger) error {
@@ -60,6 +84,9 @@ func run(log *slog.Logger) error {
 	srv := api.New(d, cfg, bus, log)
 
 	go srv.Housekeeping(ctx, time.Hour)
+	if cfg.Collect {
+		startRadar(ctx, d, cfg, log)
+	}
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

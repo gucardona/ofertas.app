@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,11 @@ type Config struct {
 	NtfyServer string
 	// NtfyTopic is the ntfy topic, which acts as a password; empty disables pushes.
 	NtfyTopic string
+	// Collect reports whether the background jobs (fetching the sources and the digest) run.
+	Collect bool
+	// PublicURL is the app's public origin without a trailing slash, used for links in pushes and the digest.
+	// Empty omits the links.
+	PublicURL string
 	// SMTPAddr, SMTPUser, SMTPPassword and DigestTo configure the daily digest; all empty disables it.
 	SMTPAddr     string
 	SMTPUser     string
@@ -98,10 +104,30 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.ReviewDailyCap, err = strconv.Atoi(or(getenv("OFERTAS_REVIEW_DAILY_CAP"), "60")); err != nil || c.ReviewDailyCap < 1 {
 		return Config{}, fmt.Errorf("invalid OFERTAS_REVIEW_DAILY_CAP: %q", getenv("OFERTAS_REVIEW_DAILY_CAP"))
 	}
+	if c.Collect, err = parseBool("OFERTAS_COLLECT", getenv, true); err != nil {
+		return Config{}, err
+	}
+	if c.PublicURL, err = parsePublicURL(getenv("OFERTAS_PUBLIC_URL")); err != nil {
+		return Config{}, err
+	}
 	if err := checkDigest(c); err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// parsePublicURL validates OFERTAS_PUBLIC_URL: empty, or an absolute http(s) origin. It returns the value
+// without a trailing slash.
+func parsePublicURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid OFERTAS_PUBLIC_URL: %q (an absolute http or https URL)", raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
 }
 
 // checkDigest requires the four digest settings to be all set or all empty.

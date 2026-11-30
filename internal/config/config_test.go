@@ -164,3 +164,56 @@ func TestLoadDigest(t *testing.T) {
 		t.Error("a lone OFERTAS_DIGEST_TO should be rejected")
 	}
 }
+
+func TestLoadCollect(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{"default", "", true, false},
+		{"false", "false", false, false},
+		{"true", "true", true, false},
+		{"invalid", "nope", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(env(map[string]string{"OFERTAS_COLLECT": tt.value}))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && c.Collect != tt.want {
+				t.Fatalf("Collect = %v, want %v", c.Collect, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadPublicURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{"empty", "", "", false},
+		{"https", "https://ofertas.example", "https://ofertas.example", false},
+		{"trailing slash and spaces", "  https://ofertas.example/  ", "https://ofertas.example", false},
+		{"http with port", "http://localhost:8001", "http://localhost:8001", false},
+		{"no scheme", "ofertas.example", "", true},
+		{"other scheme", "javascript:alert(1)", "", true},
+		{"no host", "https://", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(env(map[string]string{"OFERTAS_PUBLIC_URL": tt.value}))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && c.PublicURL != tt.want {
+				t.Fatalf("PublicURL = %q, want %q", c.PublicURL, tt.want)
+			}
+		})
+	}
+}

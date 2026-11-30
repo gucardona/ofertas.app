@@ -64,6 +64,8 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_INTERNAL_TOKEN` | vazio | token bearer do listener interno, no mínimo 32 caracteres. Vazio desliga o listener |
 | `OFERTAS_POLL_INTERVAL` | `5m` | de quanto em quanto tempo as fontes são lidas (uma duração do Go, no mínimo `1m`) |
 | `OFERTAS_REVIEW_DAILY_CAP` | `60` | máximo de chamadas de revisão do Claude por dia |
+| `OFERTAS_COLLECT` | `true` | `false` desliga as tarefas de fundo (sem ler fontes, sem notificações, sem resumo). Usado nos testes de ponta a ponta |
+| `OFERTAS_PUBLIC_URL` | vazio | o endereço público do app, como `https://ofertas.example`. Vai no botão "Abrir no app" das notificações e no rodapé do resumo. Vazio deixa esses links de fora |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | servidor ntfy que recebe os pushes |
 | `OFERTAS_NTFY_TOPIC` | vazio | tópico do ntfy, no mínimo 32 caracteres, aleatório: funciona como senha. Vazio desliga os pushes |
 | `OFERTAS_SMTP_ADDR` | vazio | servidor SMTP do resumo, `host:porta`, com STARTTLS |

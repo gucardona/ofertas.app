@@ -57,6 +57,41 @@ func TestHousekeepingRemovesExpiredSessionsOnly(t *testing.T) {
 	ana.Do("GET", "/api/me", nil, 200, nil) // the active session keeps working
 }
 
+func TestHousekeepingPrunesOldDealsAndShortLinks(t *testing.T) {
+	app := apitest.New(t)
+	db := app.Server().DB
+	stamp := func(d time.Duration) string { return time.Now().UTC().Add(-d).Format("2006-01-02T15:04:05Z") }
+	day := 24 * time.Hour
+	for _, q := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (1, 'a', 'old, no match', 'https://x/', ?)`, []any{stamp(31 * day)}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (2, 'b', 'old, yes', 'https://x/', ?)`, []any{stamp(31 * day)}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (3, 'c', 'old, maybe only', 'https://x/', ?)`, []any{stamp(31 * day)}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (4, 'd', 'recent', 'https://x/', ?)`, []any{stamp(29 * day)}},
+		{`INSERT INTO topics (id, name) VALUES (1, 'T')`, nil},
+		{`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (2, 1, 'yes', 'rules'), (3, 1, 'maybe', 'rules')`, nil},
+		{`INSERT INTO short_links (short_url, final_url, resolved_at) VALUES ('https://s/old', 'https://x/', ?), ('https://s/new', 'https://x/', ?)`, []any{stamp(8 * day), stamp(6 * day)}},
+	} {
+		if _, err := db.Exec(q.query, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apitest.RunHousekeeping(t, app, func() bool {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM short_links`) == 1
+	})
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals WHERE id IN (2, 4)`); n != 2 {
+		t.Errorf("the deal with a yes match and the recent one must stay, %d of 2 left", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals WHERE id IN (1, 3)`); n != 0 {
+		t.Errorf("old deals without a yes match must go, %d left", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches`); n != 1 {
+		t.Errorf("matches of deleted deals must cascade, %d left, want 1", n)
+	}
+}
+
 func TestHousekeepingMakesBackupOnlyWhenTheLastIsOld(t *testing.T) {
 	app := apitest.New(t)
 	if len(apitest.Backups(app)) != 0 {
