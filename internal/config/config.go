@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -92,6 +93,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.InviteCode != "" && len(c.InviteCode) < minInviteCodeLen {
 		return Config{}, fmt.Errorf("invalid OFERTAS_INVITE_CODE: use at least %d characters", minInviteCodeLen)
 	}
+	if err := checkLoopback(c.InternalAddr); err != nil {
+		return Config{}, err
+	}
+	if err := checkHTTPS("OFERTAS_NTFY_SERVER", c.NtfyServer); err != nil {
+		return Config{}, err
+	}
 	if c.InternalToken != "" && len(c.InternalToken) < minSecretLen {
 		return Config{}, fmt.Errorf("invalid OFERTAS_INTERNAL_TOKEN: use at least %d characters", minSecretLen)
 	}
@@ -114,6 +121,25 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// checkLoopback requires the internal listener address to be host:port with a loopback host, so the review
+// routes are never reachable from the network.
+func checkLoopback(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+		return fmt.Errorf("invalid OFERTAS_INTERNAL_ADDR: %q (use host:port with 127.0.0.1, ::1 or localhost)", addr)
+	}
+	return nil
+}
+
+// checkHTTPS requires raw to be an absolute https URL, so the push topic never travels in clear text.
+func checkHTTPS(name, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("invalid %s: %q (an absolute https URL)", name, raw)
+	}
+	return nil
 }
 
 // parsePublicURL validates OFERTAS_PUBLIC_URL: empty, or an absolute http(s) origin. It returns the value

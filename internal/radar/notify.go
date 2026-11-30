@@ -27,12 +27,14 @@ const (
 
 // NotifyPending pushes every "yes" match of an urgent, active topic that was not notified yet and whose deal was
 // first seen in the last 24 hours, then marks it notified. Hidden matches are skipped. A failed push leaves the
-// match unmarked, so the next call tries again, and stops the batch. Without a Pusher it does nothing. The API
-// calls it when Claude turns a "maybe" into a "yes".
+// match unmarked, so the next call tries again, and stops the batch. Without a Pusher it does nothing. Calls are serialized, so
+// two callers never push the same match. The API calls it when Claude turns a "maybe" into a "yes".
 func (r *Radar) NotifyPending(ctx context.Context) error {
 	if r.Ntfy == nil {
 		return nil
 	}
+	r.pushMu.Lock()
+	defer r.pushMu.Unlock()
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT m.deal_id, m.topic_id, d.title, d.store, d.url, COALESCE(d.price_cents, 0),
@@ -67,7 +69,7 @@ func (r *Radar) NotifyPending(ctx context.Context) error {
 	}
 
 	for _, p := range list {
-		if err := r.Ntfy.Send(ctx, notify.PushFor(p.deal, p.topic, r.Cfg.PublicURL)); err != nil {
+		if err := r.Ntfy.Send(ctx, notify.PushFor(p.deal, p.topic, appURL(r.Cfg.PublicURL, p.topicID))); err != nil {
 			return fmt.Errorf("radar: send push: %w", err)
 		}
 		if _, err := r.DB.ExecContext(ctx,
@@ -231,4 +233,13 @@ func (r *Radar) digestData(ctx context.Context, now time.Time) (notify.DigestDat
 		return data, nil, fmt.Errorf("radar: load digest: %w", err)
 	}
 	return data, keys, nil
+}
+
+// appURL returns the link of the "Abrir no app" button: the Ofertas screen filtered to one topic. It is empty
+// when the public URL is not set.
+func appURL(publicURL string, topicID int64) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/?t=" + strconv.FormatInt(topicID, 10)
 }

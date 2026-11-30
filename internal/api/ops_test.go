@@ -97,16 +97,15 @@ func TestHousekeepingMakesBackupOnlyWhenTheLastIsOld(t *testing.T) {
 	if len(apitest.Backups(app)) != 0 {
 		t.Fatal("there should be no backup before")
 	}
-	apitest.RunHousekeeping(t, app, func() bool { return len(apitest.Backups(app)) == 1 })
+	apitest.HousekeepOnce(app)
 	if n := len(apitest.Backups(app)); n != 1 {
-		t.Fatalf("%d backups, want 1", n)
+		t.Fatalf("%d backups after the first round, want 1", n)
 	}
 
-	// with a recent backup, running again does not create another
-	settle := time.Now().Add(300 * time.Millisecond)
-	apitest.RunHousekeeping(t, app, func() bool { return time.Now().After(settle) })
+	// with a recent backup, another round does not create another; the round has run to completion when it returns
+	apitest.HousekeepOnce(app)
 	if n := len(apitest.Backups(app)); n != 1 {
-		t.Fatalf("%d backups after the second run, want 1", n)
+		t.Fatalf("%d backups after the second round, want 1", n)
 	}
 }
 

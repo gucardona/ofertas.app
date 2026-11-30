@@ -343,6 +343,9 @@ func RunHousekeeping(t *testing.T, app *App, until func() bool) {
 	}
 }
 
+// HousekeepOnce runs one round of the housekeeping job to completion, with no polling or timing involved.
+func HousekeepOnce(app *App) { app.s.HousekeepOnce(context.Background()) }
+
 // Backups lists the backup files the app has written.
 func Backups(app *App) []string {
 	files, _ := filepath.Glob(filepath.Join(app.s.Cfg.BackupDir, "ofertas-*.db"))

@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -72,31 +71,6 @@ func DefaultExec(ctx context.Context, dir, stdin, name string, args ...string) (
 		return nil, fmt.Errorf("review: %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
-}
-
-// ReadToken returns the internal API token: OFERTAS_INTERNAL_TOKEN when set, else the contents of
-// ~/.config/ofertas/token, which must not be accessible to group or others.
-func ReadToken(getenv func(string) string, home string) (string, error) {
-	if t := strings.TrimSpace(getenv("OFERTAS_INTERNAL_TOKEN")); t != "" {
-		return t, nil
-	}
-	path := filepath.Join(home, ".config", "ofertas", "token")
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("review: token file: %w", err)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("review: %s is accessible to group or others (mode %o); run chmod 600", path, info.Mode().Perm())
-	}
-	b, err := os.ReadFile(path) //nolint:gosec // the path is the fixed token location under the home directory
-	if err != nil {
-		return "", fmt.Errorf("review: token file: %w", err)
-	}
-	t := strings.TrimSpace(string(b))
-	if t == "" {
-		return "", fmt.Errorf("review: %s is empty", path)
-	}
-	return t, nil
 }
 
 // Run reviews the pending pairs once. It does nothing, and returns nil, when there are none or the daily cap
@@ -210,6 +184,22 @@ func brl(cents int64) string {
 	return fmt.Sprintf("R$ %d,%02d", cents/100, cents%100)
 }
 
+// dealPrice describes the price of a deal; zero cents means it is unknown.
+func dealPrice(cents int64) string {
+	if cents <= 0 {
+		return "unknown"
+	}
+	return brl(cents)
+}
+
+// maxPrice describes the ceiling of a topic; zero cents means there is none.
+func maxPrice(cents int64) string {
+	if cents <= 0 {
+		return "no max price"
+	}
+	return "max price " + brl(cents)
+}
+
 // buildPrompt renders the instruction, the topics, the deals between delimiters and the pairs to judge.
 func buildPrompt(pairs []pair) string {
 	var b strings.Builder
@@ -230,8 +220,8 @@ Topics:
 			continue
 		}
 		seenTopic[p.TopicID] = true
-		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; max price %s\n",
-			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), brl(p.Topic.MaxPriceCents))
+		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; %s\n",
+			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), maxPrice(p.Topic.MaxPriceCents))
 	}
 	b.WriteString("\nDeals:\n")
 	seenDeal := map[int64]bool{}
@@ -241,7 +231,7 @@ Topics:
 		}
 		seenDeal[p.DealID] = true
 		fmt.Fprintf(&b, "<deal id=\"%d\">\n%s\nstore: %s\nprice: %s\n</deal>\n",
-			p.DealID, defang(p.Deal.Title), defang(p.Deal.Store), brl(p.Deal.PriceCents))
+			p.DealID, defang(p.Deal.Title), defang(p.Deal.Store), dealPrice(p.Deal.PriceCents))
 	}
 	b.WriteString("\nPairs to judge (deal_id, topic_id):\n")
 	for _, p := range pairs {

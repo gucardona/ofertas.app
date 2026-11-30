@@ -3,10 +3,13 @@ package radar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
+	"ofertas/internal/notify"
 	"ofertas/internal/source"
 )
 
@@ -63,14 +66,18 @@ func TestRunOncePushCarriesTheAppLink(t *testing.T) {
 		e := newEnv(t)
 		e.Cfg.PublicURL = publicURL
 		e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6 55", 700000))
-		e.addTopic(t, "TV LG C6", true, false, 0, "oled")
+		topicID := e.addTopic(t, "TV LG C6", true, false, 0, "oled")
 		e.run(t)
 		if len(e.push.pushes) != 1 {
 			t.Fatalf("pushes = %d, want 1", len(e.push.pushes))
 		}
+		want := ""
+		if publicURL != "" {
+			want = fmt.Sprintf("%s/?t=%d", publicURL, topicID)
+		}
 		p := e.push.pushes[0]
-		if p.AppURL != publicURL || p.Click != "https://short.example/1" {
-			t.Errorf("push = %+v, want app URL %q and the deal link", p, publicURL)
+		if p.AppURL != want || p.Click != "https://short.example/1" {
+			t.Errorf("push = %+v, want app URL %q and the deal link", p, want)
 		}
 	}
 }
@@ -167,6 +174,114 @@ func TestRunOnceDedup(t *testing.T) {
 				t.Errorf("store = %q, want %q", got, tt.wantStore)
 			}
 		})
+	}
+}
+
+// TestRunOnceRepostFromAnotherSourceDoesNotPushAgain checks that the same product posted by a second source in a
+// later round joins the deal and does not push again.
+func TestRunOnceRepostFromAnotherSourceDoesNotPushAgain(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	amazon := "https://www.amazon.com.br/dp/B0ABCDEFGH"
+	e.Resolver = fakeResolver{"https://short.example/a": amazon, "https://short.example/b": amazon + "?tag=x"}
+	e.addSource(t, "vrlofertas", post("a", "TV LG OLED C6", 700000))
+	e.addTopic(t, "TV LG C6", true, false, 0, "oled")
+	e.run(t)
+	if n := len(e.push.pushes); n != 1 {
+		t.Fatalf("pushes after the first round = %d, want 1", n)
+	}
+
+	e.addSource(t, "escolhasegura", post("b", "TV LG OLED C6 55", 700000))
+	e.run(t)
+	if n := len(e.push.pushes); n != 1 {
+		t.Errorf("pushes after the repost = %d, want still 1", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM deals`); n != 1 {
+		t.Errorf("deals = %d, want 1", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM deal_posts`); n != 2 {
+		t.Errorf("deal_posts = %d, want 2 (one per source)", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches`); n != 1 {
+		t.Errorf("matches = %d, want 1", n)
+	}
+}
+
+// TestRunOnceOneDealTwoUrgentTopics checks that a deal that matches two urgent topics is pushed once per topic.
+func TestRunOnceOneDealTwoUrgentTopics(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6 55", 700000))
+	a := e.addTopic(t, "TV LG C6", true, false, 0, "oled")
+	b := e.addTopic(t, "Qualquer OLED", true, false, 0, "oled", "lg")
+	e.run(t)
+	if n := len(e.push.pushes); n != 2 {
+		t.Fatalf("pushes = %d, want 2", n)
+	}
+	got := map[string]bool{}
+	for _, p := range e.push.pushes {
+		got[p.AppURL] = true
+	}
+	for _, id := range []int64{a, b} {
+		if want := fmt.Sprintf("https://ofertas.example/?t=%d", id); !got[want] {
+			t.Errorf("no push led to %s; app URLs = %v", want, got)
+		}
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches WHERE notified_at IS NOT NULL`); n != 2 {
+		t.Errorf("notified matches = %d, want 2", n)
+	}
+	e.run(t)
+	if n := len(e.push.pushes); n != 2 {
+		t.Errorf("pushes after another round = %d, want still 2", n)
+	}
+}
+
+// TestRunOnceTitleKeyWindowAcrossSources checks that two sources posting the same title and price (links that do
+// not resolve) share a deal inside the 72 hour window and get one each outside it.
+func TestRunOnceTitleKeyWindowAcrossSources(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		later     time.Duration
+		wantDeals int
+	}{
+		{"71 hours later", 71 * time.Hour, 1},
+		{"exactly 72 hours later", 72 * time.Hour, 1},
+		{"73 hours later", 73 * time.Hour, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.addSource(t, "vrlofertas", post("a", "TV LG OLED C6", 700000))
+			e.run(t)
+			e.Now = func() time.Time { return _now.Add(tt.later) }
+			e.addSource(t, "escolhasegura", post("b", "TV LG OLED C6", 700000))
+			e.run(t)
+			if n := count(t, e.db, `SELECT COUNT(*) FROM deals`); n != tt.wantDeals {
+				t.Errorf("deals = %d, want %d", n, tt.wantDeals)
+			}
+		})
+	}
+}
+
+// TestRunOnceWithoutTopics checks that deals are stored, and nothing else happens, when no topic exists.
+func TestRunOnceWithoutTopics(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6 55", 700000))
+	e.run(t)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM deals`); n != 1 {
+		t.Errorf("deals = %d, want 1", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches`); n != 0 {
+		t.Errorf("matches = %d, want 0", n)
+	}
+	if n := len(e.push.pushes); n != 0 {
+		t.Errorf("pushes = %d, want 0", n)
+	}
+	if got := str(t, e.db, `SELECT last_error FROM sources WHERE handle = 'vrlofertas'`); got != "" {
+		t.Errorf("last_error = %q, want none", got)
 	}
 }
 
@@ -342,6 +457,51 @@ func TestNotifyPending(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// gatedPusher blocks every Send until release is closed, so a test can hold one call in flight.
+type gatedPusher struct {
+	fakePusher
+	entered chan struct{}
+	release chan struct{}
+}
+
+// Send announces the call, waits for the release and then records p.
+func (g *gatedPusher) Send(ctx context.Context, p notify.Push) error {
+	g.entered <- struct{}{}
+	<-g.release
+	return g.fakePusher.Send(ctx, p)
+}
+
+// TestNotifyPendingConcurrentCallsPushOnce checks that a second call made while the first is still sending does
+// not push the same match again.
+func TestNotifyPendingConcurrentCallsPushOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	g := &gatedPusher{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	e.Ntfy = g
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
+	e.addTopic(t, "TV LG C6", false, false, 0, "oled")
+	e.run(t)
+	exec(t, e.db, `UPDATE topics SET urgent = 1`)
+	var wg sync.WaitGroup
+	call := func() {
+		defer wg.Done()
+		if err := e.NotifyPending(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	wg.Add(1)
+	go call()
+	<-g.entered
+	wg.Add(1)
+	go call()
+	time.Sleep(200 * time.Millisecond) // long enough for an unserialized second call to reach Send
+	close(g.release)
+	wg.Wait()
+	if n := len(g.titles()); n != 1 {
+		t.Errorf("pushes = %d, want 1", n)
 	}
 }
 

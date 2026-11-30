@@ -49,6 +49,7 @@ CREATE TABLE deals (
   first_seen_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE INDEX deals_product_seen ON deals(product_key, first_seen_at);
+CREATE INDEX deals_seen ON deals(first_seen_at);
 
 -- One post of one source about a deal. (source_id, post_id) makes reading the same post twice harmless.
 CREATE TABLE deal_posts (

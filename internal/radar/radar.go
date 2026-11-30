@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"ofertas/internal/config"
@@ -48,7 +49,6 @@ type Mailer interface {
 type SourceRow struct {
 	ID         int64
 	Kind       string
-	Name       string
 	Handle     string
 	LastPostID string
 }
@@ -73,6 +73,9 @@ type Radar struct {
 	Jitter func() time.Duration
 	// After returns a channel that receives after d; nil means time.After. Tests replace it.
 	After func(d time.Duration) <-chan time.Time
+
+	// pushMu serializes NotifyPending, which the fetch loop and the verdicts handler both call.
+	pushMu sync.Mutex
 }
 
 // now returns the current time.
@@ -164,7 +167,7 @@ func (r *Radar) RunOnce(ctx context.Context) error {
 // loadSources returns the enabled sources, oldest first.
 func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, kind, name, handle, last_post_id FROM sources WHERE enabled = 1 ORDER BY id`)
+		`SELECT id, kind, handle, last_post_id FROM sources WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load sources: %w", err)
 	}
@@ -172,7 +175,7 @@ func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	var out []SourceRow
 	for rows.Next() {
 		var s SourceRow
-		if err := rows.Scan(&s.ID, &s.Kind, &s.Name, &s.Handle, &s.LastPostID); err != nil {
+		if err := rows.Scan(&s.ID, &s.Kind, &s.Handle, &s.LastPostID); err != nil {
 			return nil, fmt.Errorf("radar: scan source: %w", err)
 		}
 		out = append(out, s)

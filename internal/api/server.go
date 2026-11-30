@@ -11,7 +11,7 @@ import (
 	"ofertas/internal/api/auth"
 	"ofertas/internal/api/deal"
 	"ofertas/internal/api/httpx"
-	internalapi "ofertas/internal/api/internal"
+	"ofertas/internal/api/internalroutes"
 	"ofertas/internal/api/settings"
 	apisource "ofertas/internal/api/source"
 	"ofertas/internal/api/topic"
@@ -28,7 +28,7 @@ type Server struct {
 	topics   *topic.Handler
 	sources  *apisource.Handler
 	settings *settings.Handler
-	internal *internalapi.Handler
+	internal *internalroutes.Handler
 }
 
 // Option changes how New builds a Server.
@@ -65,7 +65,7 @@ func New(db *sql.DB, cfg config.Config, bus *events.Bus, log *slog.Logger, opts 
 		topics:   topic.New(env, o.radar),
 		sources:  apisource.New(env, o.check),
 		settings: settings.New(env, o.radar.Ntfy),
-		internal: internalapi.New(env, cfg.InternalToken, o.radar),
+		internal: internalroutes.New(env, cfg.InternalToken, o.radar),
 	}
 }
 

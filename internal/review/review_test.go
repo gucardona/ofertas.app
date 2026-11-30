@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +77,11 @@ func TestRun(t *testing.T) {
 		wantVerdicts []verdict
 	}{
 		{name: "no pairs", pending: `{"pairs":[],"calls_today":0,"daily_cap":60}`},
+		{
+			name: "one call below the cap still runs", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":59`, 1),
+			wantExec: true, wantCalls: 1, out: envelope(`[{"deal_id":1,"topic_id":10,"verdict":"yes"}]`),
+			wantVerdicts: []verdict{{1, 10, "yes"}},
+		},
 		{name: "cap reached", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":60`, 1)},
 		{
 			name: "plain array", pending: twoPairs, wantExec: true, wantCalls: 1,
@@ -187,49 +191,26 @@ func TestParseVerdicts(t *testing.T) {
 	}
 }
 
-func TestReadToken(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(home, ".config", "ofertas", "token")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
+func TestBuildPromptUnknownPriceAndCeiling(t *testing.T) {
+	var p pair
+	p.DealID, p.TopicID = 1, 2
+	p.Deal.Title, p.Deal.Store = "Fone X", "Kabum"
+	p.Topic.Name = "Fones"
+	p.Topic.All = []string{"fone"}
+	got := buildPrompt([]pair{p})
+	if strings.Contains(got, "R$ 0,00") {
+		t.Errorf("prompt prints a zero price:\n%s", got)
 	}
-	tests := []struct {
-		name    string
-		env     string
-		file    string
-		mode    os.FileMode
-		want    string
-		wantErr bool
-	}{
-		{name: "env wins", env: "from-env", file: "x", mode: 0o600, want: "from-env"},
-		{name: "file", file: "from-file\n", mode: 0o600, want: "from-file"},
-		{name: "group readable", file: "t", mode: 0o640, wantErr: true},
-		{name: "world readable", file: "t", mode: 0o644, wantErr: true},
-		{name: "empty file", file: "\n", mode: 0o600, wantErr: true},
+	if !strings.Contains(got, "price: unknown") {
+		t.Errorf("prompt lacks \"price: unknown\":\n%s", got)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := os.WriteFile(path, []byte(tt.file), tt.mode); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(path, tt.mode); err != nil {
-				t.Fatal(err)
-			}
-			getenv := func(k string) string {
-				if k == "OFERTAS_INTERNAL_TOKEN" {
-					return tt.env
-				}
-				return ""
-			}
-			got, err := ReadToken(getenv, home)
-			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Errorf("ReadToken = %q, %v; want %q, err %v", got, err, tt.want, tt.wantErr)
-			}
-		})
+	if !strings.Contains(got, "no max price") {
+		t.Errorf("prompt lacks \"no max price\":\n%s", got)
 	}
-	t.Run("missing file", func(t *testing.T) {
-		if _, err := ReadToken(func(string) string { return "" }, t.TempDir()); err == nil {
-			t.Error("want error")
-		}
-	})
+
+	p.Deal.PriceCents, p.Topic.MaxPriceCents = 19950, 20000
+	got = buildPrompt([]pair{p})
+	if !strings.Contains(got, "price: R$ 199,50") || !strings.Contains(got, "max price R$ 200,00") {
+		t.Errorf("known amounts missing:\n%s", got)
+	}
 }

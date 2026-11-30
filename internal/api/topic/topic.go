@@ -155,7 +155,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	return h.finish(w, r, id, http.StatusCreated)
 }
 
-// update replaces a topic's fields and terms and matches the recent deals against it again.
+// update replaces a topic's fields and terms, hands the verdicts Claude gave back to the rules, and matches the recent deals against it again.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
@@ -174,6 +174,11 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return httpx.ErrNotFound
+		}
+		// the rules changed, so what Claude decided under the old ones no longer stands
+		if _, err := tx.ExecContext(r.Context(),
+			`UPDATE matches SET decided_by = 'rules', review_issued_at = NULL WHERE topic_id = ?`, id); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM topic_terms WHERE topic_id = ?`, id); err != nil {
 			return err

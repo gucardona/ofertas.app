@@ -52,7 +52,7 @@ can be turned off but not deleted. Telegram sources can be turned off or deleted
 
 Fetch rules:
 
-- every `OFERTAS_POLL_INTERVAL` (default `5m`, Go duration), ±30 s jitter per source;
+- every `OFERTAS_POLL_INTERVAL` (default `5m`, Go duration), ±30 s jitter per fetch round;
 - client timeout 15 s, body capped at 5 MB (`io.LimitReader`);
 - Telegram pages back with `?before=<id>` until the last seen post id, at most 10 pages per run (first run: 1 page),
   stopping if ids stop going down;
@@ -97,8 +97,9 @@ Matching is accent- and case-insensitive on whole words of the title (multi-word
 
 ## Claude review (v1, Gustavo's Claude Code login, no API key)
 
-The app never calls Claude. The same binary has a subcommand, `ofertas review`, run every 5 min by a systemd **user**
-timer under Gustavo's account on the VPS, where Claude Code is logged in:
+The app never calls Claude. The same binary has a subcommand, `ofertas review`, run every 5 min by a systemd timer as
+`ofertas-review`, a system user that exists only to hold the Claude Code login (Gustavo's Pro plan). It is not
+Gustavo's own account: the binary is written by the deploy user, so whoever can deploy can run code as that user.
 
 1. `GET http://127.0.0.1:8101/internal/pending` with `Authorization: Bearer <token>`; the internal listener is a
    separate `http.Server` bound to `OFERTAS_INTERNAL_ADDR`, so Caddy never reaches it, and Caddy also answers
@@ -107,21 +108,23 @@ timer under Gustavo's account on the VPS, where Claude Code is logged in:
 2. If there are pairs and fewer than `OFERTAS_REVIEW_DAILY_CAP` (default 60) calls today:
    `claude -p --output-format json --tools "" --strict-mcp-config --setting-sources ""` from an empty temporary
    directory. Deal text is put between delimiters and the prompt says it is untrusted data. The output must be a JSON
-   list of `{pair_id, verdict: "yes"|"no"}`.
-3. `POST /internal/verdicts`. The server accepts only ids it handed out in the last hour and the two verdicts, drops
+   list of `{deal_id, topic_id, verdict: "yes"|"no"}`.
+3. `POST /internal/verdicts`. The server accepts only pairs it handed out in the last hour and the two verdicts, drops
    everything else, and stores no free text from Claude. The call count is stored in the DB.
 
 Worst case of a prompt injection: a "yes" on a deal that did not deserve one, i.e. one unwanted notification.
 
 When the cap is hit, pairs stay "Em análise" until the next day. Settings shows today's count ("Claude hoje: 12 de 60").
 
-Token: `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env` (root, 600); Gustavo's copy in
-`~/.config/ofertas/token` (600), read by `ofertas review`.
+Token: `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env` (root, 600), and the same value in
+`/etc/ofertas/review.env` (root, 600), which systemd passes to `ofertas review`.
 
 ## Notifications (`internal/notify`)
 
-One rule: each `(deal, topic)` notifies at most once, by push if the topic is urgent, and appears in the next digest
-whatever the channel. A `maybe` that becomes `yes` later is treated the same way when it becomes `yes`.
+One rule: each `(deal, topic)` notifies at most once, by push if the topic is urgent and the deal was first seen in
+the last 24 h, and appears in the next digest whatever the channel. A `maybe` that becomes `yes` later is treated the
+same way when it becomes `yes`, so a Claude `yes` on an older deal (for example after the daily cap) goes only to the
+digest.
 
 - **ntfy**, urgent topics only, published as JSON to `OFERTAS_NTFY_SERVER` (default `https://ntfy.sh`) on the topic
   `OFERTAS_NTFY_TOPIC`, a random string of at least 32 characters that acts as the password (Gustavo's choice: no
@@ -217,7 +220,8 @@ pushes to Gustavo's phone (accepted: the topic is long, random and only in the r
 
 Same as gastos (ops.md): systemd `ofertas@.service` with the hardening block, Caddy block
 `ofertas.<domain> { respond /internal/* 404; reverse_proxy 127.0.0.1:8001 }`, deploy by CI, daily backups. Plus
-`deploy/ofertas-review.service` and `.timer` as user units, installed by Gustavo following `docs/ops/vdi-setup.md`.
+`deploy/ofertas-review.service` and `.timer` (system units, hardened, `User=ofertas-review`), installed by Gustavo
+following `docs/ops/vdi-setup.md`.
 
 ## Later (v2 candidates)
 

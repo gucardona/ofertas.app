@@ -49,7 +49,7 @@ type dealDTO struct {
 }
 
 // list returns the matches of one status, newest deal first, at most 200. Hidden matches are left out unless
-// hidden=1. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
+// hidden=1. The review list and review_count leave out paused topics. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	verdict := ""
@@ -85,6 +85,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		 JOIN deals d ON d.id = m.deal_id
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = ? AND (? = 0 OR m.topic_id = ?) AND (? = 1 OR m.hidden_at IS NULL)
+		   AND (m.verdict = 'yes' OR t.paused = 0)
 		 ORDER BY d.first_seen_at DESC, d.id DESC, t.id LIMIT ?`,
 		verdict, topicID, topicID, withHidden, listLimit)
 	if err != nil {
@@ -111,7 +112,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 	var review int
 	if err := h.DB.QueryRowContext(r.Context(),
-		`SELECT COUNT(*) FROM matches WHERE verdict = 'maybe' AND hidden_at IS NULL AND (? = 0 OR topic_id = ?)`,
+		`SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0 AND (? = 0 OR m.topic_id = ?)`,
 		topicID, topicID).Scan(&review); err != nil {
 		return err
 	}
