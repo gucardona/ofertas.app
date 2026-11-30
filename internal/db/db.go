@@ -45,8 +45,11 @@ func Open(path string) (*sql.DB, error) {
 // baseVersion is the user_version of schema.sql, the frozen baseline. Schema changes after it are migrations.
 const baseVersion = 1
 
+//go:embed migrations/0002_deal_ended.sql
+var _migration0002 string
+
 // _migrations[i] takes the database from version baseVersion+i to baseVersion+i+1. Only append to it.
-var _migrations = []string{}
+var _migrations = []string{_migration0002}
 
 // latestVersion is the schema version after every migration has run.
 func latestVersion() int { return baseVersion + len(_migrations) }

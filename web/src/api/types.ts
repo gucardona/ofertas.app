@@ -20,6 +20,8 @@ export interface Deal {
   old_price_cents: number;
   coupon: string;
   first_seen_at: string;
+  /** When the deal was found to have ended (Promobit said so); null while not known. */
+  ended_at: string | null;
   sources: string[];
   topic: { id: number; name: string };
   hidden: boolean;

@@ -130,6 +130,7 @@ func run(log *slog.Logger) error {
 	if cfg.Collect {
 		go r.Loop(ctx, cfg.PollInterval)
 		go r.DigestLoop(ctx)
+		go r.EndedLoop(ctx, time.Hour)
 	}
 
 	servers := []*http.Server{{

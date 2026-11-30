@@ -6,13 +6,24 @@ import { safeUrl } from "../../lib/url";
 import { Icon } from "../../ui/Icon";
 import { useToast } from "../../ui/Toast";
 
+/** How old a deal may be before it shows "Pode ter acabado": 48 hours. */
+const STALE_MS = 48 * 60 * 60 * 1000;
+
+/** "ended" when Promobit said the deal ended, "stale" when it is older than 48 hours and not known to have ended. */
+export function dealState(d: Deal, now = Date.now()): "ended" | "stale" | "" {
+  if (d.ended_at) return "ended";
+  return now - Date.parse(d.first_seen_at) > STALE_MS ? "stale" : "";
+}
+
 /**
- * The parts of the muted line: "Em análise" (rows under review), store, source ("3 fontes" when several posted it), time and,
+ * The parts of the muted line: a tag ("Encerrada", "Pode ter acabado" or "Em análise"), store, source ("3 fontes" when several posted it), time and,
  * unless the list is already one topic, the topic. Each part is its own nowrap span, so a line breaks between parts, never inside one.
  */
+const TAGS = { ended: "Encerrada", stale: "Pode ter acabado", "": "" } as const;
+
 const metaParts = (d: Deal, review: boolean, showTopic: boolean) =>
   [
-    { key: "tag", text: review ? "Em análise" : "" },
+    { key: "tag", text: TAGS[dealState(d)] || (review ? "Em análise" : "") },
     { key: "store", text: d.store },
     { key: "sources", text: d.sources.length > 1 ? `${d.sources.length} fontes` : (d.sources[0] ?? "") },
     { key: "time", text: since(d.first_seen_at) },
@@ -56,7 +67,7 @@ export function DealRow({ deal, review = false, showTopic = true, onHide }: { de
     </>
   );
   return (
-    <li className="deal">
+    <li className={["deal", dealState(deal)].filter(Boolean).join(" ")}>
       <div className="deal-body">
         {href ? <a className="deal-link" href={href} target="_blank" rel="noopener noreferrer">{content}</a> : <div className="deal-link">{content}</div>}
         {deal.coupon && <button type="button" className="chip coupon" onClick={copy}>Cupom {deal.coupon}</button>}

@@ -11,7 +11,7 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString(
 
 const deal = (over: Partial<Deal> = {}): Deal => ({
   id: 1, title: "Placa de vídeo RTX 4070 Super 12GB", store: "Kabum", url: "https://example.com/rtx", price_cents: 459900, old_price_cents: 529900,
-  coupon: "", first_seen_at: minutesAgo(12), sources: ["VRL"], topic: { id: 7, name: "Placa de vídeo" }, hidden: false, ...over,
+  coupon: "", first_seen_at: minutesAgo(12), ended_at: null, sources: ["VRL"], topic: { id: 7, name: "Placa de vídeo" }, hidden: false, ...over,
 });
 
 const source = (over: Partial<Source> = {}): Source => ({ id: 1, kind: "telegram", name: "VRL", handle: "vrl", enabled: true, last_fetch_at: minutesAgo(3), last_error: "", deals_30d: 4, exclusive_30d: 1, ...over });
@@ -39,6 +39,19 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Ofertas", () => {
+  it("strikes out a deal that ended and dims one that may have ended", async () => {
+    api({ deals: [deal({ id: 1, ended_at: minutesAgo(5) }), deal({ id: 2, first_seen_at: minutesAgo(49 * 60) }), deal({ id: 3, first_seen_at: minutesAgo(47 * 60) })] });
+    renderApp(<Ofertas />, appCtx());
+    await waitFor(() => expect(dealLinks()).toHaveLength(3));
+    const [ended, old, recent] = dealLinks().map((l) => l.closest("li")!);
+    expect(ended.classList.contains("ended")).toBe(true);
+    expect(within(ended).getByText("Encerrada")).toBeTruthy();
+    expect(old.classList.contains("stale")).toBe(true);
+    expect(within(old).getByText("Pode ter acabado")).toBeTruthy();
+    expect(recent.classList.contains("stale") || recent.classList.contains("ended")).toBe(false);
+    expect(within(recent).queryByText("Pode ter acabado")).toBeNull();
+  });
+
   it("shows when the sources are fetched next, with a button to fetch now", async () => {
     api();
     renderApp(<Ofertas />, appCtx());
