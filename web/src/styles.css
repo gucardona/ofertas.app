@@ -491,3 +491,8 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 
 /* ---------- Ajustes: the digest hour ---------- */
 .hour-input { flex: 0 0 4ch; width: 4ch; min-height: 44px; }
+
+/* ---------- Ofertas: when the sources are fetched next, and "Buscar agora" ---------- */
+.collect-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.collect-bar .meta { margin: 0; color: var(--muted); font-size: 13px; }
+.collect-bar .chip { flex: none; }
