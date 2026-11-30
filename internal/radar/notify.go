@@ -17,6 +17,9 @@ const (
 	pushWindow = 24 * time.Hour
 	// pushBatch is the most pushes sent by one NotifyPending call.
 	pushBatch = 20
+	// pushPerOwner is the most pushes one owner gets in one NotifyPending call, so an owner whose pushes keep
+	// failing cannot fill the batch and hold back everyone else.
+	pushPerOwner = 5
 	// digestWindow is how old a deal may be and still go into the digest.
 	digestWindow = 7 * 24 * time.Hour
 	// digestRetry is how long DigestLoop waits, for a user, after a failed send.
@@ -25,7 +28,7 @@ const (
 
 // NotifyPending pushes every "yes" match of an urgent, active topic that was not notified yet and whose deal was
 // first seen in the last 24 hours, to the push topic of the account that owns the topic, then marks it notified.
-// Hidden matches are skipped. A topic with no owner, or an owner with no push topic, gets no push and its matches
+// Hidden matches are skipped. One call sends at most pushBatch pushes, and at most pushPerOwner to one owner. A topic with no owner, or an owner with no push topic, gets no push and its matches
 // stay unnotified, so they go to the digest. A failed push leaves the match unmarked, so the next call tries
 // again, and skips the rest of that owner's rows in the batch; the other owners go on. Without a Pusher it does
 // nothing. Calls are serialized, so two callers never push the same match. The API calls it when Claude turns a
@@ -38,17 +41,24 @@ func (r *Radar) NotifyPending(ctx context.Context) error {
 	defer r.pushMu.Unlock()
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT m.deal_id, m.topic_id, t.user_id, u.push_topic, d.title, d.store, d.url, COALESCE(d.price_cents, 0),
-		        COALESCE(d.old_price_cents, 0), COALESCE(d.coupon, ''), t.name, COALESCE(t.max_price_cents, 0)
-		 FROM matches m
-		 JOIN deals d ON d.id = m.deal_id
-		 JOIN topics t ON t.id = m.topic_id
-		 JOIN users u ON u.id = t.user_id
-		 WHERE m.verdict = 'yes' AND m.notified_at IS NULL AND m.hidden_at IS NULL
-		   AND t.urgent = 1 AND t.paused = 0 AND d.first_seen_at >= ?
-		   AND d.ended_at IS NULL AND u.push_topic IS NOT NULL AND u.push_topic <> ''
-		 ORDER BY d.first_seen_at, d.id, t.id LIMIT ?`,
-		now.Add(-pushWindow).Format(timeLayout), pushBatch)
+		`SELECT deal_id, topic_id, user_id, push_topic, title, store, url, price_cents, old_price_cents, coupon, name,
+		        max_price_cents
+		 FROM (
+		   SELECT m.deal_id, m.topic_id, t.user_id, u.push_topic, d.title, d.store, d.url,
+		          COALESCE(d.price_cents, 0) AS price_cents, COALESCE(d.old_price_cents, 0) AS old_price_cents,
+		          COALESCE(d.coupon, '') AS coupon, t.name, COALESCE(t.max_price_cents, 0) AS max_price_cents,
+		          d.first_seen_at,
+		          ROW_NUMBER() OVER (PARTITION BY t.user_id ORDER BY d.first_seen_at, d.id, t.id) AS owner_row
+		   FROM matches m
+		   JOIN deals d ON d.id = m.deal_id
+		   JOIN topics t ON t.id = m.topic_id
+		   JOIN users u ON u.id = t.user_id
+		   WHERE m.verdict = 'yes' AND m.notified_at IS NULL AND m.hidden_at IS NULL
+		     AND t.urgent = 1 AND t.paused = 0 AND d.first_seen_at >= ?
+		     AND d.ended_at IS NULL AND u.push_topic IS NOT NULL AND u.push_topic <> '')
+		 WHERE owner_row <= ?
+		 ORDER BY first_seen_at, deal_id, topic_id LIMIT ?`,
+		now.Add(-pushWindow).Format(timeLayout), pushPerOwner, pushBatch)
 	if err != nil {
 		return fmt.Errorf("radar: load pending pushes: %w", err)
 	}

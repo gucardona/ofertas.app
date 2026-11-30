@@ -687,3 +687,31 @@ func TestNotifyPendingFailedOwnerDoesNotBlockWithinTheBatch(t *testing.T) {
 		t.Errorf("push topics = %q, want only Bia's", got)
 	}
 }
+
+// TestNotifyPendingFailingOwnerCannotFillTheBatch checks the batch is shared out per owner: an owner with 30
+// older rows whose pushes keep failing does not fill the batch, and the other owner's push still goes out.
+func TestNotifyPendingFailingOwnerCannotFillTheBatch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "topic-bia")
+	ana := e.addTopic(t, "TV da Ana", true, false, 0, "oled")
+	biaTopic := e.addTopicFor(t, bia, "TV da Bia", true, false, 0, "oled")
+	for i := 1; i <= 31; i++ {
+		seen := _now.Add(-2*time.Hour + time.Duration(i)*time.Minute).Format(timeLayout)
+		exec(t, e.db, `INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (?, ?, 'TV LG OLED', 'https://a.example/x', ?)`,
+			i, fmt.Sprint("k", i), seen)
+		topic := ana
+		if i == 31 { // the newest deal is Bia's
+			topic = biaTopic
+		}
+		exec(t, e.db, `INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (?, ?, 'yes', 'rules')`, i, topic)
+	}
+	e.push.failTopics = map[string]bool{"topic-ana": true}
+
+	if err := e.NotifyPending(context.Background()); err == nil {
+		t.Fatal("NotifyPending error = nil, want Ana's failed push")
+	}
+	if got := e.push.topics; len(got) != 1 || got[0] != "topic-bia" {
+		t.Errorf("push topics = %q, want Bia's push although Ana has 30 older failing rows", got)
+	}
+}
