@@ -1,4 +1,4 @@
-export type IconName = "home" | "list" | "tray" | "chat" | "split" | "plus" | "eye-off" | "chevron-up" | "chevron-down" | "chevron-right" | "close";
+export type IconName = "home" | "list" | "tray" | "chat" | "split" | "plus" | "eye-off" | "chevron-up" | "chevron-down" | "close";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   home: (
@@ -33,7 +33,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   "chevron-up": <path d="M6 14.5l6-6 6 6" />,
   "chevron-down": <path d="M6 9.5l6 6 6-6" />,
-  "chevron-right": <path d="M9.5 6l6 6-6 6" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
 };
 

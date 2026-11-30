@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Icon } from "./Icon";
 
 /** A list of short terms: each one a chip with a remove button, and a field that adds one on Enter, comma or when it loses focus. */
 export function ChipsInput({ id, label, terms, onChange, invalid, describedBy, autoFocus }: {
@@ -27,7 +28,7 @@ export function ChipsInput({ id, label, terms, onChange, invalid, describedBy, a
           {terms.map((t) => (
             <li key={t}>
               <button type="button" className="chip term" aria-label={`Remover ${t}`} onClick={() => onChange(terms.filter((x) => x !== t))}>
-                {t} <span aria-hidden="true">✕</span>
+                {t} <Icon name="close" />
               </button>
             </li>
           ))}

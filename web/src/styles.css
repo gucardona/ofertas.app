@@ -459,6 +459,9 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .dim { opacity: 0.6; }
 
 /* ---------- topic sheet: term chips and the advanced block ---------- */
+/* the primary button of a long sheet: it stays at the bottom of the scrolling dialog until the form ends */
+.sheet-footer { position: sticky; bottom: 0; z-index: 1; margin: 12px -20px 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
+@media (min-width: 900px) { .sheet-footer { margin-inline: -28px; padding-inline: 28px; } }
 .price-input { flex: 1; }
 .text-input { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-control); padding: 0 12px; color: var(--ink); }
 .text-input[aria-invalid="true"], .desc-input[aria-invalid="true"] { color: var(--over); }
@@ -469,7 +472,10 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .chips-input { display: grid; gap: 8px; }
 .chips-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .chip.term { color: var(--ink); display: inline-flex; gap: 6px; align-items: center; }
-.chip.term span { color: var(--muted); font-size: 12px; }
+.chip.term { min-height: 44px; }
+.chip.term::after { inset: 0; }
+.chip.term .icon { width: 14px; height: 14px; stroke-width: 2; color: var(--muted); }
+.advanced .lr-chevron { display: grid; place-items: center; }
 .chips-field { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-control); padding: 0 12px; color: var(--ink); }
 
 /* ---------- Fontes ---------- */

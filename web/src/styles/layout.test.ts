@@ -73,3 +73,13 @@ describe("Ofertas rows", () => {
     expect(css).toMatch(/\.list-col\s*\{[^}]*max-width:\s*760px/);
   });
 });
+
+describe("long sheets", () => {
+  it("the footer with the primary button sticks to the bottom of the scrolling dialog", () => {
+    expect(css).toMatch(/\.sheet-footer\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0[^}]*background:\s*var\(--paper\)/);
+  });
+
+  it("a term chip's remove button is 44px tall", () => {
+    expect(css).toMatch(/\.chip\.term\s*\{[^}]*min-height:\s*44px/);
+  });
+});

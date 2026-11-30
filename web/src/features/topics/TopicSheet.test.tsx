@@ -19,7 +19,7 @@ describe("TopicSheet, new", () => {
     const { fetch, onClose, toast, user } = setup("new");
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Nome"), "RTX 4070 Super");
-    await user.type(within(dialog).getByLabelText("Preço máximo"), "6.000");
+    await user.type(within(dialog).getByLabelText("Preço máximo (R$)"), "6.000");
     await user.click(within(dialog).getByRole("button", { name: "Criar" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(fetch.mock.calls[0][0]).toBe("/api/topics");
@@ -59,7 +59,7 @@ describe("TopicSheet, new", () => {
   it("refuses a price that is not an amount", async () => {
     const { fetch, user } = setup("new");
     await user.type(screen.getByLabelText("Nome"), "Mouse");
-    await user.type(screen.getByLabelText("Preço máximo"), "barato");
+    await user.type(screen.getByLabelText("Preço máximo (R$)"), "barato");
     await user.click(screen.getByRole("button", { name: "Criar" }));
     expect(screen.getByText("Use um valor como 6000 ou 6.000,50.")).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
@@ -79,9 +79,18 @@ describe("TopicSheet, new", () => {
     expect(screen.queryByRole("button", { name: "Excluir tópico" })).toBeNull();
   });
 
+  it("the advanced part stays open on create, and its row uses an icon for the chevron, not a text glyph", () => {
+    setup("new");
+    const row = screen.getByRole("button", { name: "Opções avançadas" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.textContent).toBe("Opções avançadas");
+    expect(row.querySelector("svg")).toBeTruthy();
+    expect(screen.getByLabelText("Caminho")).toBeTruthy();
+  });
+
   it("the price field is numeric on a phone keyboard", () => {
     setup("new");
-    expect(screen.getByLabelText("Preço máximo").getAttribute("inputmode")).toBe("numeric");
+    expect(screen.getByLabelText("Preço máximo (R$)").getAttribute("inputmode")).toBe("numeric");
   });
 });
 
@@ -89,7 +98,7 @@ describe("TopicSheet, edit", () => {
   it("fills the fields and replaces the topic with what was changed", async () => {
     const { fetch, onClose, toast, user } = setup(gpu, { body: {} });
     expect((screen.getByLabelText("Nome") as HTMLInputElement).value).toBe("Placa de vídeo");
-    expect((screen.getByLabelText("Preço máximo") as HTMLInputElement).value).toBe("6000");
+    expect((screen.getByLabelText("Preço máximo (R$)") as HTMLInputElement).value).toBe("6000");
     await user.click(screen.getByRole("switch", { name: "Pausado" }));
     await user.click(screen.getByRole("button", { name: "Opções avançadas" }));
     expect((screen.getByLabelText("Caminho") as HTMLInputElement).value).toBe("Informática");
@@ -104,27 +113,21 @@ describe("TopicSheet, edit", () => {
 
   it("an emptied price means no ceiling", async () => {
     const { fetch, user } = setup(gpu, { body: {} });
-    await user.clear(screen.getByLabelText("Preço máximo"));
+    await user.clear(screen.getByLabelText("Preço máximo (R$)"));
     await user.click(screen.getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(bodyOf(fetch).max_price_cents).toBeNull();
   });
 
-  it("deleting takes two steps, then says so with Desfazer, which recreates the topic", async () => {
+  it("deleting takes two steps and says Tópico excluído, with no Desfazer (an undo would re-send the deals already e-mailed)", async () => {
     const { fetch, onClose, toast, user } = setup(gpu, { status: 204 });
     await user.click(screen.getByRole("button", { name: "Excluir tópico" }));
     expect(fetch).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Confirmar exclusão" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toBe("/api/topics/7");
     expect(fetch.mock.calls[0][1]?.method).toBe("DELETE");
-    const [message, opts] = toast.mock.calls.at(-1)!;
-    expect(message).toBe("Tópico excluído");
-    expect(opts.action.label).toBe("Desfazer");
-    opts.action.run();
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    expect(fetch.mock.calls[1][0]).toBe("/api/topics");
-    expect(fetch.mock.calls[1][1]?.method).toBe("POST");
-    expect(bodyOf(fetch, 1)).toEqual({ name: "Placa de vídeo", path: "Informática", max_price_cents: 600000, urgent: true, paused: false, all: ["rtx"], any: ["4070", "4060"], none: ["usada"] });
+    expect(toast).toHaveBeenLastCalledWith("Tópico excluído");
   });
 });

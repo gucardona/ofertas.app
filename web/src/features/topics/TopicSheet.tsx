@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ApiError, api, generalError } from "../../api/client";
 import type { Topic, TopicInput } from "../../api/types";
-import { useAction, useUndo } from "../../hooks/useAction";
+import { useAction } from "../../hooks/useAction";
 import { nameWords } from "../../lib/terms";
 import { parseReais } from "../../lib/money";
 import { ChipsInput } from "../../ui/ChipsInput";
 import { ConfirmButton } from "../../ui/ConfirmButton";
+import { Icon } from "../../ui/Icon";
 import { ListGroup, ListRow } from "../../ui/ListGroup";
 import { Sheet } from "../../ui/Sheet";
 import { Switch } from "../../ui/Switch";
@@ -27,7 +28,6 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
   const t = topic === "new" ? null : topic;
   const { run, busy } = useAction();
   const toast = useToast();
-  const undo = useUndo();
   const [name, setName] = useState(t?.name ?? "");
   const [price, setPrice] = useState(t?.max_price_cents ? String(t.max_price_cents / 100).replace(".", ",") : "");
   const [urgent, setUrgent] = useState(t?.urgent ?? true);
@@ -75,9 +75,8 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
 
   async function remove() {
     if (!t) return;
-    const { id, ...body } = t;
-    if (await run(() => api.del(`/topics/${id}`))) {
-      toast("Tópico excluído", { action: undo(() => api.post("/topics", body)) });
+    if (await run(() => api.del(`/topics/${t.id}`))) {
+      toast("Tópico excluído"); // no Desfazer: recreating would be a new topic that re-sends the deals already e-mailed
       onClose();
     }
   }
@@ -99,7 +98,7 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
       <div className="field-row">
         <label htmlFor="topic-price" className="lr-label">Preço máximo</label>
         <span className="muted" aria-hidden="true">R$</span>
-        <input id="topic-price" className="desc-input price-input" inputMode="numeric" placeholder="Sem limite" autoComplete="off" {...bad("max_price_cents")} value={price} onChange={(e) => setPrice(e.target.value)} />
+        <input id="topic-price" aria-label="Preço máximo (R$)" className="desc-input price-input" inputMode="numeric" placeholder="Sem limite" autoComplete="off" {...bad("max_price_cents")} value={price} onChange={(e) => setPrice(e.target.value)} />
       </div>
       {err("max_price_cents")}
       <ListGroup>
@@ -109,7 +108,7 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
       <ListGroup className="advanced">
         <button type="button" className="list-row" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
           <span className="lr-label">Opções avançadas</span>
-          <span className="lr-chevron" aria-hidden="true">{advanced ? "⌃" : "⌄"}</span>
+          <span className="lr-chevron" aria-hidden="true"><Icon name={advanced ? "chevron-up" : "chevron-down"} /></span>
         </button>
         {advanced && (
           <div className="advanced-body">
@@ -137,10 +136,14 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
         )}
       </ListGroup>
       {general && <p className="error" role="alert">{general}</p>}
-      <div className="actions">
+      <div className="sheet-footer">
         <button type="submit" className="btn full" disabled={busy}>{busy ? "Salvando…" : t ? "Salvar" : "Criar"}</button>
-        {t && <ConfirmButton className="btn ghost full" confirmClassName="btn danger full" label="Excluir tópico" confirmLabel="Confirmar exclusão" disabled={busy} onConfirm={() => void remove()} />}
       </div>
+      {t && (
+        <div className="actions">
+          <ConfirmButton className="btn ghost full" confirmClassName="btn danger full" label="Excluir tópico" confirmLabel="Confirmar exclusão" disabled={busy} onConfirm={() => void remove()} />
+        </div>
+      )}
     </form>
   );
 }
