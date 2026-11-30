@@ -92,6 +92,9 @@ type pendingPair struct {
 
 // pending hands out up to 50 "maybe" pairs of topics that are not paused, leaving out hidden matches, oldest first, that were never issued or were issued more than an
 // hour ago, and records the moment they were issued. Nothing is handed out once today's cap of calls is used.
+// Every pair of one call belongs to one owner, the owner of the oldest waiting pair: the next call serves whoever
+// waited longest then, so one person's broad topic cannot starve the others, and a topic one person wrote never
+// shares a prompt with another person's pairs.
 func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	pairs := []pendingPair{}
@@ -103,13 +106,17 @@ func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 		}
 		now := h.Now()
 		rows, err := tx.QueryContext(ctx,
-			`SELECT m.deal_id, m.topic_id, d.title, d.store, COALESCE(d.price_cents, 0), t.name, COALESCE(t.max_price_cents, 0)
-			 FROM matches m
-			 JOIN deals d ON d.id = m.deal_id
-			 JOIN topics t ON t.id = m.topic_id
-			 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0
-			   AND (m.review_issued_at IS NULL OR m.review_issued_at < ?)
-			 ORDER BY m.created_at, m.deal_id, m.topic_id LIMIT ?`,
+			`WITH waiting AS (
+			   SELECT m.deal_id, m.topic_id, m.created_at, t.user_id
+			   FROM matches m JOIN topics t ON t.id = m.topic_id
+			   WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0
+			     AND (m.review_issued_at IS NULL OR m.review_issued_at < ?))
+			 SELECT w.deal_id, w.topic_id, d.title, d.store, COALESCE(d.price_cents, 0), t.name, COALESCE(t.max_price_cents, 0)
+			 FROM waiting w
+			 JOIN deals d ON d.id = w.deal_id
+			 JOIN topics t ON t.id = w.topic_id
+			 WHERE w.user_id IS (SELECT user_id FROM waiting ORDER BY created_at, deal_id, topic_id LIMIT 1)
+			 ORDER BY w.created_at, w.deal_id, w.topic_id LIMIT ?`,
 			httpx.Stamp(now.Add(-issueWindow)), pendingLimit)
 		if err != nil {
 			return err

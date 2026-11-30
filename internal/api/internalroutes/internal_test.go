@@ -199,6 +199,40 @@ func TestPendingLimitsToFiftyAndOnlyMaybe(t *testing.T) {
 	}
 }
 
+func TestPendingServesOneOwnerPerPass(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 60) // owner 9001, topic 1: a broad topic with 60 pairs, created 60 to 1 minutes ago
+	app.Exec(`INSERT INTO users (id, name, email, password_hash) VALUES (9002, 'Outra', 'outra@example.com', 'x')`)
+	app.Exec(`INSERT INTO topics (id, name, user_id) VALUES (2, 'Geladeira', 9002)`)
+	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES (2, 'all', 'geladeira')`)
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at) VALUES
+		(1, 2, 'maybe', 'rules', ?), (2, 2, 'maybe', 'rules', ?)`, at(30*time.Minute), at(30*time.Minute))
+
+	topics := func(out pendingBody) map[int64]int {
+		n := map[int64]int{}
+		for _, p := range out.Pairs {
+			n[p.TopicID]++
+		}
+		return n
+	}
+	tests := []struct {
+		pass string
+		want map[int64]int
+	}{
+		{"first: the owner of the oldest pair, up to 50", map[int64]int{1: 50}},
+		{"second: the other owner, whose pairs now wait longest", map[int64]int{2: 2}},
+		{"third: the rest of the broad topic", map[int64]int{1: 10}},
+		{"fourth: nothing left", map[int64]int{}},
+	}
+	for _, tt := range tests {
+		var out pendingBody
+		app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+		if got := topics(out); !reflect.DeepEqual(got, tt.want) {
+			t.Fatalf("%s: pairs per topic = %v, want %v", tt.pass, got, tt.want)
+		}
+	}
+}
+
 func TestPendingStopsAtTheDailyCap(t *testing.T) {
 	app := newApp(t, func(c *config.Config) { c.ReviewDailyCap = 2 })
 	seed(app, 2)
