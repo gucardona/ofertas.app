@@ -223,3 +223,61 @@ func TestMailerSendRejects(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderDesign(t *testing.T) {
+	t.Parallel()
+	d := DigestData{
+		SettingsURL: "https://app.test/ajustes",
+		Topics: []DigestTopic{{Name: "Geladeira", Deals: []Deal{
+			{Title: "Geladeira Samsung Duplex RT42", Store: "Mercado Livre", URL: "https://store.test/g",
+				PriceCents: 281519, OldPriceCents: 340000, Coupon: "GELA10", Source: "Promobit",
+				ImageURL: "https://i.promobit.com.br/180/1.jpg"},
+			{Title: "Sem foto segura", URL: "https://store.test/h", PriceCents: 1000,
+				ImageURL: "http://i.promobit.com.br/180/2.jpg"},
+		}}},
+	}
+	_, htmlBody, textBody, err := Render(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		`src="https://i.promobit.com.br/180/1.jpg"`, // the photo
+		"-17%",         // discount, rounded down: 2.815,19 of 3.400,00
+		">Ver oferta<", // the button
+		"Mercado Livre", "via Promobit",
+		"GELA10",
+		"#0E6577", // the app's accent color
+		"Geladeira",
+	} {
+		if !strings.Contains(htmlBody, w) {
+			t.Errorf("html lacks %q", w)
+		}
+	}
+	if strings.Contains(htmlBody, "http://i.promobit.com.br/180/2.jpg") {
+		t.Error("an http image was rendered")
+	}
+	if !strings.Contains(textBody, "-17%") {
+		t.Error("text part lacks the discount")
+	}
+}
+
+func TestDiscount(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		price, old int64
+		want       int
+	}{
+		{281519, 340000, 17},
+		{50000, 100000, 50},
+		{99000, 100000, 1},
+		{100000, 100000, 0}, // no discount
+		{100000, 0, 0},      // old price unknown
+		{0, 100000, 0},      // price unknown
+		{99950, 100000, 0},  // under 1%
+	}
+	for _, tt := range tests {
+		if got := discount(tt.price, tt.old); got != tt.want {
+			t.Errorf("discount(%d, %d) = %d, want %d", tt.price, tt.old, got, tt.want)
+		}
+	}
+}
