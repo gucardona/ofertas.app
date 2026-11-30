@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useNavigate } from "react-router";
 import { api, isUnauthenticated } from "../api/client";
 import { useEvents, useMe } from "../api/queries";
-import { NewTopicSheet } from "../features/topics/NewTopicSheet";
+import { TopicSheet } from "../features/topics/TopicSheet";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { ToastProvider } from "../ui/Toast";
 import { Ctx, type AppCtx } from "./context";
@@ -43,7 +43,7 @@ export function Shell() {
           <main className="main"><ErrorBoundary><Outlet /></ErrorBoundary></main>
         </div>
         <TabBar onAdd={() => setAdding(true)} />
-        <NewTopicSheet open={adding} onClose={() => setAdding(false)} />
+        <TopicSheet topic={adding ? "new" : null} onClose={() => setAdding(false)} />
       </Ctx.Provider>
     </ToastProvider>
   );

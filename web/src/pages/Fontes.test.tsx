@@ -1,0 +1,75 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import type { Source } from "../api/types";
+import { bodyOf, mockFetch, renderApp } from "../test/fixtures";
+import { Fontes } from "./Fontes";
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+const vrl: Source = { id: 3, kind: "telegram", name: "VRL Melhores Promoções", handle: "vrlofertas", enabled: true, last_fetch_at: minutesAgo(3), last_error: "", deals_30d: 12, exclusive_30d: 4 };
+const kabum: Source = { id: 4, kind: "telegram", name: "KaBuM!", handle: "ofertaskabum", enabled: true, last_fetch_at: minutesAgo(40), last_error: "timeout", deals_30d: 1, exclusive_30d: 0 };
+const promobit: Source = { id: 5, kind: "promobit", name: "Promobit", handle: "promobit", enabled: false, last_fetch_at: null, last_error: "", deals_30d: 0, exclusive_30d: 0 };
+
+const withSources = (sources: Source[]) => mockFetch((url, init) => (url === "/api/sources" && init.method === "GET" ? { body: { sources } } : { status: 204 }));
+const rowOf = (name: string) => screen.getByRole("switch", { name }).closest(".list-row") as HTMLElement;
+
+describe("Fontes", () => {
+  it("shows each source with its status in text and its numbers", async () => {
+    withSources([vrl, kabum, promobit]);
+    renderApp(<Fontes />);
+    await screen.findByRole("switch", { name: "VRL Melhores Promoções" });
+    expect(rowOf("VRL Melhores Promoções").textContent).toContain("Ok · há 3 min");
+    expect(rowOf("VRL Melhores Promoções").textContent).toContain("12 ofertas em 30 dias · 4 só desta fonte");
+    expect(rowOf("KaBuM!").textContent).toContain("Erro há 40 min · tentando de novo");
+    expect(rowOf("Promobit").textContent).toContain("Desligada");
+  });
+
+  it("turning a source off sends enabled false and the switch reflects the refreshed list", async () => {
+    let sources = [vrl];
+    const fetch = mockFetch((_url, init) => {
+      if (init.method === "PUT") { sources = [{ ...vrl, enabled: false }]; return { body: {} }; }
+      return { body: { sources } };
+    });
+    const user = userEvent.setup();
+    renderApp(<Fontes />);
+    await user.click(await screen.findByRole("switch", { name: "VRL Melhores Promoções" }));
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(fetch.mock.calls[put][0]).toBe("/api/sources/3");
+    expect(bodyOf(fetch, put)).toEqual({ enabled: false });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "VRL Melhores Promoções" }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("a channel row opens its sheet, but Promobit has none since it cannot be deleted", async () => {
+    withSources([vrl, promobit]);
+    const user = userEvent.setup();
+    renderApp(<Fontes />);
+    await screen.findByRole("switch", { name: "Promobit" });
+    expect(within(rowOf("Promobit")).queryByRole("button", { name: /Promobit/ })).toBeNull();
+    await user.click(within(rowOf("VRL Melhores Promoções")).getByRole("button", { name: /VRL Melhores Promoções/ }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("button", { name: "Excluir fonte" })).toBeTruthy();
+  });
+
+  it("+ Canal do Telegram opens the sheet for a new channel", async () => {
+    withSources([vrl]);
+    const user = userEvent.setup();
+    renderApp(<Fontes />);
+    await user.click(await screen.findByRole("button", { name: "+ Canal do Telegram" }));
+    expect(await screen.findByLabelText("@ do canal")).toBeTruthy();
+  });
+
+  it("a failed toggle is told on the screen", async () => {
+    mockFetch((_url, init) => (init.method === "PUT" ? { status: 500, body: { error: { code: "internal", message: "Algo deu errado. Tente de novo." } } } : { body: { sources: [vrl] } }));
+    const user = userEvent.setup();
+    renderApp(<Fontes />);
+    await user.click(await screen.findByRole("switch", { name: "VRL Melhores Promoções" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  it("shows a loading bar first and a retry when the list fails", async () => {
+    mockFetch({ status: 500, body: { error: { code: "internal", message: "Erro interno" } } });
+    const { container } = renderApp(<Fontes />);
+    expect(container.querySelector(".skeleton")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+  });
+});
