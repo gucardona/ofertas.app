@@ -1,118 +1,220 @@
 # ofertas.app — v1 design
 
-Issue: #1. Approved by Gustavo on 2026-11-30.
+Issue: #1. Approved by Gustavo on 2026-11-30; revised after the architect, security and ux reviews the same day.
 
-A personal deal radar, sibling of gastos.app (same stack, layout, UI, CI and deploy per `app-standard`).
-It reads public deal sources, matches each deal against Gustavo's topics of interest and
-notifies only what matches: ntfy push right away, a daily Gmail digest, and the web app.
+A personal deal radar, sibling of gastos.app (same stack, layout, UI, CI and deploy per `app-standard`). It reads
+public deal sources, matches each deal against Gustavo's topics and notifies only what matches: an ntfy push right
+away, a daily e-mail digest, and the web app.
 
-Size: **large** (new app, new data model, external sources) → architect + security + ux review the design.
+Size: **large** (new app, new data model, external sources).
 
 ## Names
 
 | | |
 |---|---|
 | Repo | `gucardona/ofertas.app` |
-| Slug / module / binary | `ofertas` |
+| Module / binary | `ofertas` |
 | URL | `https://ofertas.<domain>` |
-| Port | 8001 (confirm with `ss -ltnp` on the VPS) |
+| Ports | public `127.0.0.1:8001` (behind Caddy); internal `127.0.0.1:8101` (never proxied). Confirm both with `ss -ltnp` |
 | Env prefix | `OFERTAS_` |
 
-Personal app: no shared container (drop the wallet pattern). Auth copied from gastos (own users table, cookie, invite code).
+Personal app: no shared container (the wallet pattern is dropped). Auth is copied from gastos (users, sessions,
+single-use invite codes, rate-limited login).
 
-## Sources (v1)
+## Out of scope for v1
 
-Polled every `OFERTAS_POLL_INTERVAL` (default `5m`, Go duration) with ±30 s jitter per source. None of these
-sources can push: `t.me/s` is a plain page, Bot API webhooks only cover chats the bot belongs to, and Promobit has no
-feed. Real-time push would need an MTProto account (same decision as TopTech). Sources send `If-Modified-Since` when
-supported and back off exponentially (up to 15 min) on 429/5xx; each source is one file in `internal/sources` behind a small interface
-(`Fetch(ctx) ([]Deal, error)`), with tests against saved HTML fixtures.
+- WhatsApp as a source or channel (needs an unofficial client and a phone number; Gustavo declined).
+- Telegram groups such as TopTech and real-time push (need an MTProto account on Gustavo's number). The per-source
+  "exclusive deals" count tells whether this is worth it later.
+- Pelando (answers 403 to scripts).
+- Creating a topic from a sentence through Claude, and suggesting exclude terms from 👎. Both are asynchronous flows
+  with their own states; they wait for v2 (see "Later").
+- Asking Claude whether two deals are the same: dedup is deterministic.
+- Re-notifying a deal when its price drops.
 
-Checked on 2026-11-30 from a cloud session:
+## Sources
 
-| Source | How | Status |
+Checked on 2026-11-30:
+
+| Source | How | v1 seed |
 |---|---|---|
-| VRL Melhores Promoções | `https://t.me/s/vrlofertas` | works, 20 latest posts |
-| EscolhaSegura | `https://t.me/s/escolhasegura` | works, 20 latest posts |
-| KaBuM! (official) | `https://t.me/s/ofertaskabum` | works |
-| Achados do Tecnoblog | `https://t.me/s/achadosdotb` | works |
-| Promobit | `https://www.promobit.com.br/promocoes/recentes/` (`__NEXT_DATA__` JSON) | works |
-| TopTech PROMO! | `t.me/toptechoficial` is a group, and Telegram groups have no web preview; the old `t.me/ToptechPROMO` now points to an unrelated bot | needs an account; see below |
-| Pelando | `/recentes` answers 403 to scripts | skipped |
+| VRL Melhores Promoções | `https://t.me/s/vrlofertas` | on |
+| EscolhaSegura | `https://t.me/s/escolhasegura` | on |
+| KaBuM! (official) | `https://t.me/s/ofertaskabum` | on |
+| Achados do Tecnoblog | `https://t.me/s/achadosdotb` | on |
+| Promobit | `https://www.promobit.com.br/promocoes/recentes/` (`__NEXT_DATA__` JSON) | on |
 
-Telegram channels are rows in `sources` (kind `telegram`, handle), added from the Fontes screen; Promobit is kind `promobit`.
-The collector pages back with `?before=<id>` until it reaches the last seen post id, so nothing is missed between runs.
-Gustavo wants more channels over time; adding one is data, not code.
+Package `internal/source`: a `Source` interface (`Fetch(ctx, sinceID string) ([]Post, error)`), `telegram.go` and
+`promobit.go`, tested against saved fixtures in `testdata/`. Telegram channels are rows the user adds in Fontes (handle
+validated against `^[A-Za-z0-9_]{5,32}$`, and checked once by fetching the preview); Promobit is one built-in row that
+can be turned off but not deleted. Telegram sources can be turned off or deleted.
 
-Out of scope: WhatsApp groups/channels (need an unofficial client and a phone number; Gustavo declined) and Telegram
-groups such as TopTech (no web preview; would need a Telegram account on Gustavo's own number through MTProto, e.g.
-gotd/td). Gustavo decided to skip TopTech for now; the "exclusive deals per source" count below tells whether a later
-account source is worth it.
+Fetch rules:
 
-A deal is normalized to: title, price (cents), old price (cents, optional), coupon (optional), store, URL, source, seen_at.
+- every `OFERTAS_POLL_INTERVAL` (default `5m`, Go duration), ±30 s jitter per source;
+- client timeout 15 s, body capped at 5 MB (`io.LimitReader`);
+- Telegram pages back with `?before=<id>` until the last seen post id, at most 10 pages per run (first run: 1 page),
+  stopping if ids stop going down;
+- on an error the source keeps `last_error` and is simply tried again next interval. No backoff machinery in v1.
+
+One post is one deal. A post is parsed into: title (first non-empty line), price (first `R$` amount after "Por" or the
+first amount), old price ("De R$…", optional), coupon ("cupom: X", optional), the first `http(s)` link, posted_at.
+A post with no link is ignored. Only absolute `http`/`https` URLs are kept, anywhere.
+
+## Dedup (`internal/dedup`)
+
 Deals arrive with shortened affiliate links (`cutt.ly`, `short.gy`, `meli.la`…), and the same deal shows up in several
-channels (e.g. coupon OFERTABF20 posted by both VRL and EscolhaSegura on 2026-11-30). Dedup in `internal/dedup`:
+channels (coupon OFERTABF20 was posted by both VRL and EscolhaSegura on 2026-11-30).
 
-1. resolve the link (follow redirects, HEAD then GET, 5 s timeout, cache by short URL);
-2. reduce it to a product key per store: Amazon ASIN, Mercado Livre `MLB…` id, Magalu/KaBuM product code; otherwise the
-   final URL without query string;
-3. same product key within 72 h = same deal (keep every source and the lowest price);
-4. no key: normalized title + price within 72 h; near matches go to the Claude batch as "same deal?".
+1. Resolve the link: follow up to 5 redirects with `http`/`https` only, no cookies, 5 s for the whole chain, read at
+   most 64 KB of any body. A dialer `Control` hook refuses loopback, private, link-local, CGNAT and unspecified IPs
+   after DNS resolution. Results are cached in `short_links`.
+2. Product key per store: Amazon ASIN, Mercado Livre `MLB…` id, Magalu and KaBuM product code; otherwise host + path of
+   the final URL.
+3. Same product key first seen within 72 h = same deal: the post is added to it and the deal keeps the lowest price.
+4. Resolution failed: key = normalized title + price; same key within 72 h = same deal.
 
-A deal is notified once, whatever the number of channels that posted it.
+## Topics and matching (`internal/match`)
 
-## Topics
+A topic: name, optional path (plain text, for display only, e.g. "Eletrônicos › TVs › OLED"), terms of three kinds,
+optional max price, `urgent` ("Avisar na hora"; otherwise "Só no resumo do dia"), `paused`.
 
-A topic is a path plus rules, generic or exact:
+| Kind | Meaning | TV LG C6 example |
+|---|---|---|
+| `all` ("Deve conter") | every term in the title | `oled`, `c6` |
+| `any` ("Deve conter um destes") | at least one, when there are any | `55`, `65` |
+| `none` ("Não pode conter") | none in the title | `nanocell` |
 
-| Field | Example (TV LG C6) |
-|---|---|
-| name | TV LG C6 |
-| path | Eletrônicos › TVs › OLED › LG › C6 |
-| require (all) | `oled`, `c6` |
-| require_any | — |
-| exclude | `nanocell`, `crystal uhd` |
-| max_price | R$ 6.000 |
-| urgent | yes → ntfy now; no → digest only |
-| paused | no |
+Matching is accent- and case-insensitive on whole words of the title (multi-word terms match as a phrase). Verdict:
 
-Matching lives in `internal/match` (pure, table-tested): accent- and case-insensitive word matching on the title,
-result `yes` / `no` / `maybe` (`maybe` = path category matched but a required term is missing or the price is absent).
+- **yes**: all `all` terms, one `any` term when there are any, no `none` term, and price ≤ max price (or no max);
+- **maybe**: no `none` term, and either at least half of the `all` terms but not all, or every term matches and the
+  price is missing while the topic has a max price;
+- **no**: otherwise.
 
-## Claude (in v1, uses Gustavo's Pro login, no API key)
+`maybe` goes to Claude; Claude can only answer yes or no.
 
-The app never calls Claude itself (its systemd unit is hardened and has no home). A separate user timer on the VPS,
-under Gustavo's own user where Claude Code is logged in, runs every 5 min and calls Claude only when there is something
-pending:
+## Claude review (v1, Gustavo's Claude Code login, no API key)
 
-1. `GET http://127.0.0.1:8001/api/internal/maybe` (token from a local file, only on loopback)
-2. one `claude -p --output-format json` call with the topics and up to 50 `maybe` deals
-3. `POST /api/internal/verdicts`
+The app never calls Claude. The same binary has a subcommand, `ofertas review`, run every 5 min by a systemd **user**
+timer under Gustavo's account on the VPS, where Claude Code is logged in:
 
-Also turns a sentence ("geladeira LG frost free inverter até 4 mil") into a topic draft the user reviews.
-Since 15 Jun 2026, `claude -p` draws from the plan's monthly automation credit, so the timer caps calls per day (default 60) and
-batches whatever accumulated; when the cap is hit, `maybe` deals wait for the next day and show as "Em análise".
+1. `GET http://127.0.0.1:8101/internal/pending` with `Authorization: Bearer <token>`; the internal listener is a
+   separate `http.Server` bound to `OFERTAS_INTERNAL_ADDR`, so Caddy never reaches it, and Caddy also answers
+   `/internal/*` with 404. Token compared with `subtle.ConstantTimeCompare`. Returns at most 50 pending `(deal, topic)`
+   pairs and today's call count.
+2. If there are pairs and fewer than `OFERTAS_REVIEW_DAILY_CAP` (default 60) calls today:
+   `claude -p --output-format json --tools "" --strict-mcp-config --setting-sources ""` from an empty temporary
+   directory. Deal text is put between delimiters and the prompt says it is untrusted data. The output must be a JSON
+   list of `{pair_id, verdict: "yes"|"no"}`.
+3. `POST /internal/verdicts`. The server accepts only ids it handed out in the last hour and the two verdicts, drops
+   everything else, and stores no free text from Claude. The call count is stored in the DB.
 
-## Notifications
+Worst case of a prompt injection: a "yes" on a deal that did not deserve one, i.e. one unwanted notification.
 
-- **ntfy**: urgent matches, title + price + coupon, click opens the deal. Server URL and secret topic in `/etc/ofertas/production.env`.
-- **Gmail digest**: daily at 20:00 America/Sao_Paulo (configurable), all matches of the day grouped by topic. SMTP with a Gmail app password in the env file.
-- Never notify the same deal twice for the same topic.
+When the cap is hit, pairs stay "Em análise" until the next day. Settings shows today's count ("Claude hoje: 12 de 60").
+
+Token: `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env` (root, 600); Gustavo's copy in
+`~/.config/ofertas/token` (600), read by `ofertas review`.
+
+## Notifications (`internal/notify`)
+
+One rule: each `(deal, topic)` notifies at most once, by push if the topic is urgent, and appears in the next digest
+whatever the channel. A `maybe` that becomes `yes` later is treated the same way when it becomes `yes`.
+
+- **ntfy**, urgent topics only, published as JSON to `OFERTAS_NTFY_URL` with `OFERTAS_NTFY_TOKEN` when set:
+  - title: deal title (cut at 80 characters) and price ("Sem preço" when missing);
+  - message: "Loja · R$ 700 abaixo do teto de TV LG C6" (or "no tópico TV LG C6" without max price), coupon line
+    "Cupom OFERTABF20";
+  - click: the deal URL; one action button "Abrir no app" (the deal in Ofertas).
+- **Digest** at 20:00 in `OFERTAS_TZ` (hour editable in Settings, stored in the DB; digest can be turned off there):
+  - nothing is sent when there are no matches;
+  - subject fixed: "Ofertas de hoje" plus the count ("Ofertas de hoje: 7 em 3 tópicos"); no deal text in headers;
+  - HTML built with `html/template` plus a plain-text part; sections by topic, each deal with title, price, old price,
+    store, coupon and link; footer link to the app's Settings;
+  - SMTP: `OFERTAS_SMTP_ADDR`, `OFERTAS_SMTP_USER`, `OFERTAS_SMTP_PASSWORD`, `OFERTAS_DIGEST_TO`.
+
+`internal/radar` owns the loop: fetch → resolve and dedup → match → notify, and the digest scheduler.
 
 ## Screens (pt-BR)
 
-| Destination | Purpose |
-|---|---|
-| Ofertas | matched deals, newest first, filter by topic; 👎 "Não é do meu interesse" adds an exclude term suggestion |
-| Tópicos | list, create (the round "+"), edit, pause, delete (ConfirmButton) |
-| Fontes | channels and sites on/off, last fetch status and error, deals in the last 30 days and how many only this source brought |
+Three destinations in the tab bar / sidebar: **Ofertas**, **Tópicos**, **Fontes**. The round "+" creates a topic
+(aria-label "Novo tópico", `N` on desktop) from any screen.
 
-Settings (avatar): ntfy test, digest hour.
+**Ofertas**: matches newest first. Filter by topic with chips above the list ("Todos", then one chip per topic).
+Segmented "Confirmadas | Em análise (N)". A row: title (2 lines, ellipsis), muted line "Loja · fonte · há 12 min ·
+tópico" ("3 fontes" when several), price on the right (old price struck through), coupon chip "Cupom X" that copies on
+tap. The row opens the deal; a separate trailing button (aria-label "Não é do meu interesse", 44 px) hides the match at
+once, with a toast "Oferta escondida" + "Desfazer" + "Ajustar tópico" (opens that topic's sheet). A `maybe` that turns
+`no` leaves "Em análise" silently. Empty states: no topics → "Crie um tópico e o app avisa quando aparecer uma oferta."
+with a "Novo tópico" button; topics but no matches → "Nenhuma oferta combinou ainda. Fontes verificadas há 3 min.";
+filter with no result → "Nada neste tópico ainda." Loading uses `.skeleton`.
 
-## Data (schema.sql)
+**Tópicos**: list with name, path and a summary ("Avisa na hora · até R$ 6.000"), paused ones dimmed. The sheet:
+"Nome", "Preço máximo" (`inputMode="numeric"`, R$), Switch "Avisar na hora"; then a row "Opções avançadas" with
+"Caminho", "Deve conter", "Deve conter um destes", "Não pode conter" (terms as removable chips). On create, the name's
+words are proposed as "Deve conter" chips the person can remove. Switch "Pausado" in the edit sheet. Delete with
+ConfirmButton "Excluir tópico" → "Confirmar exclusão" and toast "Tópico excluído" + "Desfazer". Toasts "Tópico criado",
+"Tópico salvo".
 
-`users`, `sessions`, `invites` (from gastos), `sources`, `deals`, `topics`, `topic_terms`, `matches (deal_id, topic_id, verdict, notified_at)`, `feedback`.
+**Fontes**: one row per source with Switch, status in text ("Ok · há 3 min" or "Erro há 40 min · tentando de novo"),
+and "N ofertas em 30 dias · M só desta fonte". "+ Canal do Telegram" opens a sheet with "@ do canal"; errors "Canal não
+encontrado ou sem prévia pública".
 
-## Open questions
+**Ajustes** (avatar): "Enviar notificação de teste" (result in a toast), digest Switch and hour, "Claude hoje: X de
+Y", password, sign out.
 
-None.
+## Data (`internal/db/schema.sql`)
+
+From gastos: `users`, `sessions`, `invite_codes`. New:
+
+```sql
+CREATE TABLE sources (id, kind CHECK (kind IN ('telegram','promobit')), handle UNIQUE, enabled,
+  last_post_id, last_fetch_at, last_error, created_at);
+CREATE TABLE deals (id, product_key, title, store, url, price_cents NULL, old_price_cents NULL, coupon NULL,
+  first_seen_at);                                   -- INDEX (product_key, first_seen_at)
+CREATE TABLE deal_posts (id, deal_id → deals ON DELETE CASCADE, source_id → sources, post_id, url, price_cents NULL,
+  posted_at, seen_at, UNIQUE (source_id, post_id)); -- INDEX (source_id, seen_at), (deal_id)
+CREATE TABLE short_links (short_url PRIMARY KEY, final_url NULL, resolved_at);
+CREATE TABLE topics (id, name, path, max_price_cents NULL, urgent, paused, created_at);
+CREATE TABLE topic_terms (topic_id → topics ON DELETE CASCADE, kind CHECK (kind IN ('all','any','none')), term,
+  PRIMARY KEY (topic_id, kind, term));
+CREATE TABLE matches (deal_id → deals ON DELETE CASCADE, topic_id → topics ON DELETE CASCADE,
+  verdict CHECK (verdict IN ('yes','maybe','no')), decided_by CHECK (decided_by IN ('rules','claude')),
+  review_issued_at NULL, notified_at NULL, digest_at NULL, hidden_at NULL, created_at,
+  PRIMARY KEY (deal_id, topic_id));
+CREATE TABLE settings (key PRIMARY KEY, value);     -- digest_enabled, digest_hour
+CREATE TABLE review_calls (day PRIMARY KEY, calls);
+```
+
+A deal with a `no` verdict for every topic is still stored (dedup needs it). Housekeeping, hourly: deletes deals first
+seen more than 30 days ago that have no `yes` match, `short_links` older than 7 days, and old sessions. "Exclusive
+deals per source" is a query over `deal_posts` in the last 30 days.
+
+## Packages
+
+`cmd/ofertas` (server, `invite`, `review`), `internal/config`, `internal/db`, `internal/source`, `internal/dedup`,
+`internal/match`, `internal/notify`, `internal/radar`, `internal/review` (the client side of `ofertas review`),
+`internal/api` (wiring, middleware), `internal/api/{httpx,auth,deal,topic,source,settings,internal}`,
+`internal/events`, `internal/testutil`, `web/`.
+
+## Security (to be written into `docs/security.md`)
+
+New untrusted input: scraped HTML, deal text, redirect targets. Controls: SSRF filter and limits (Dedup 1), fetch
+limits (Sources), `http(s)`-only URLs, React escaping and the CSP for the web app, `html/template` and fixed subject for
+e-mail, JSON publishing to ntfy. The Claude worker is a trust boundary: no tools, no MCP, no settings, empty directory,
+closed output schema. Internal API on its own loopback listener plus a bearer token. New secrets: ntfy token, SMTP
+password, internal token, all in the root-only env file. External services: Telegram, Promobit, link shorteners and
+stores (only HEAD/GET on redirects), ntfy, the SMTP server, Claude through Gustavo's account. Known gaps: anyone who
+posts in a watched channel can steer a `maybe` to `yes`; the SMTP credential's scope (see the open decision).
+
+## Ops
+
+Same as gastos (ops.md): systemd `ofertas@.service` with the hardening block, Caddy block
+`ofertas.<domain> { respond /internal/* 404; reverse_proxy 127.0.0.1:8001 }`, deploy by CI, daily backups. Plus
+`deploy/ofertas-review.service` and `.timer` as user units, installed by Gustavo following `docs/ops/vdi-setup.md`.
+
+## Later (v2 candidates)
+
+Topic from a sentence through Claude (draft row "Claude está montando…", review, confirm); exclude-term suggestions
+from 👎; Telegram account source (groups, real time); price-drop re-notification.
