@@ -68,6 +68,8 @@ Scraped HTML, deal text and redirect targets. Controls:
 
 ## Known gaps
 
+- The Claude review runs `claude -p` on Gustavo's Pro plan login from a timer. Anthropic's Consumer Terms (section 3, item 7) forbid accessing the services by automated means except via an API key or where explicitly permitted, so this is at best a gray area and the risk is on Gustavo's Claude account. Accepted by Gustavo on 2026-11-30 for this single-user app; never extend it to other users. The calls come out of the plan's usage limits, capped at `OFERTAS_REVIEW_DAILY_CAP` a day. The compliant switch is an API key in `/etc/ofertas/review.env` (see `docs/decisions.md`).
+
 - Anyone who posts in a watched channel can steer a `maybe` to `yes`, and so cause one unwanted notification. That is the worst case of a prompt injection, and it is accepted.
 - Whoever learns the ntfy topic can read the pushes and send pushes to Gustavo's phone. Accepted: the topic is long, random and only in the root-only env file.
 - Whoever can deploy (the CI deploy key, or a compromised dependency or action that reaches the build) can run code as `ofertas-review`, and so use the Claude login it holds. The unit is hardened and the user owns nothing else.
