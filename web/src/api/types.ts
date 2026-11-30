@@ -8,6 +8,8 @@ export interface User {
 
 export interface Me {
   user: User;
+  /** Only the first account ever is an administrator. */
+  is_admin: boolean;
 }
 
 /** A deal that matched a topic. Price 0 means unknown. */
