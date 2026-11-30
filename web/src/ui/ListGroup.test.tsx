@@ -36,4 +36,19 @@ describe("ListRow", () => {
     await userEvent.click(screen.getByRole("switch", { name: "Repetir todo mês" }));
     expect(onChange).toHaveBeenCalledWith(true);
   });
+
+  it("with onClick and a trailing Switch the label area is the button and the Switch is its sibling, each working alone", async () => {
+    const onClick = vi.fn();
+    const onChange = vi.fn();
+    render(<ListRow label="Canal" onClick={onClick} chevron trailing={<Switch checked label="Canal" onChange={onChange} />} />);
+    const open = screen.getByRole("button", { name: "Canal" });
+    const toggle = screen.getByRole("switch", { name: "Canal" });
+    expect(open.contains(toggle)).toBe(false);
+    await userEvent.click(open);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith(false);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
 });

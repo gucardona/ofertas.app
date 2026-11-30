@@ -479,8 +479,11 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .chips-field { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-control); padding: 0 12px; color: var(--ink); }
 
 /* ---------- Fontes ---------- */
-.list-row.source .source-main { background: none; border: 0; padding: 0; text-align: left; color: var(--ink); min-height: 44px; display: grid; gap: 1px; align-content: center; }
-.list-row.source .lr-label:has(.desc) { display: grid; gap: 1px; }
+/* a row with a label button and a control beside it (a Switch): the button takes the row's width and draws its own ring */
+.list-row.split { gap: 12px; }
+.list-row.split > .lr-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); text-align: left; font: inherit; }
+.lr-main:focus-visible { outline-offset: 4px; border-radius: var(--radius-control); }
+.list-row:has(.lr-main:focus-visible), .list-row:has(.lr-main:focus-visible) + .list-row { border-top-color: transparent; }
 .list-row .meta.bad { color: var(--over); }
 
 /* ---------- Ajustes: the digest hour ---------- */

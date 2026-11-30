@@ -6,7 +6,8 @@ import { PageBar } from "../app/PageBar";
 import { SourceSheet } from "../features/sources/SourceSheet";
 import { useAction } from "../hooks/useAction";
 import { since } from "../lib/time";
-import { ListGroup } from "../ui/ListGroup";
+import { Icon } from "../ui/Icon";
+import { ListGroup, ListRow } from "../ui/ListGroup";
 import { Switch } from "../ui/Switch";
 
 const status = (s: Source) => {
@@ -15,6 +16,22 @@ const status = (s: Source) => {
   return s.last_fetch_at ? `Ok · ${since(s.last_fetch_at)}` : "Ainda não verificada";
 };
 const stats = (s: Source) => `${s.deals_30d} ${s.deals_30d === 1 ? "oferta" : "ofertas"} em 30 dias · ${s.exclusive_30d} só desta fonte`;
+
+/** A source's row: name, status and numbers, the Switch at the right. A Telegram channel opens its sheet (chevron); Promobit is not editable, so its row is plain. */
+function SourceRow({ source: s, onOpen, onToggle }: { source: Source; onOpen: () => void; onToggle: (enabled: boolean) => void }) {
+  const text = (
+    <>
+      <span className="desc">{s.name}</span>
+      <span className={s.enabled && s.last_error ? "meta bad" : "meta"}>{status(s)}</span>
+      <span className="meta">{stats(s)}</span>
+    </>
+  );
+  const toggle = <Switch label={s.name} checked={s.enabled} onChange={onToggle} />;
+  const className = s.enabled ? "" : "dim";
+  return s.kind === "promobit"
+    ? <ListRow className={className} label={text} trailing={toggle} />
+    : <ListRow className={className} label={text} onClick={onOpen} chevron trailing={toggle} />;
+}
 
 /** The deal sources: switch each on or off, see how it is doing, add a Telegram channel. */
 export function Fontes() {
@@ -36,26 +53,10 @@ export function Fontes() {
       ) : (
         <div className="screen">
           <ListGroup>
-            {sources.data.map((s) => {
-              const text = (
-                <>
-                  <span className="desc">{s.name}</span>
-                  <span className={s.enabled && s.last_error ? "meta bad" : "meta"}>{status(s)}</span>
-                  <span className="meta">{stats(s)}</span>
-                </>
-              );
-              return (
-                <div key={s.id} className={`list-row source${s.enabled ? "" : " dim"}`}>
-                  {s.kind === "promobit"
-                    ? <span className="lr-label">{text}</span>
-                    : <button type="button" className="lr-label source-main" aria-label={s.name} onClick={() => setOpen(s)}>{text}</button>}
-                  <Switch label={s.name} checked={s.enabled} onChange={(enabled) => void run(() => api.put(`/sources/${s.id}`, { enabled }))} />
-                </div>
-              );
-            })}
+            {sources.data.map((s) => <SourceRow key={s.id} source={s} onOpen={() => setOpen(s)} onToggle={(enabled) => void run(() => api.put(`/sources/${s.id}`, { enabled }))} />)}
+            <ListRow label="Adicionar canal" icon={<Icon name="plus" />} onClick={() => setOpen("new")} />
           </ListGroup>
           {error && <p className="error" role="alert">{error}</p>}
-          <button type="button" className="chip" onClick={() => setOpen("new")}>+ Canal do Telegram</button>
         </div>
       )}
       <SourceSheet source={open} onClose={() => setOpen(null)} />

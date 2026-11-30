@@ -21,6 +21,11 @@ describe("keyboard focus stays visible, and fits the shape it is on", () => {
     expect(Number(pad?.[1])).toBeGreaterThanOrEqual(16);
   });
 
+  it("the label button of a row with a Switch beside it gets the same rounded ring, and hides the dividers around it", () => {
+    expect(css).toMatch(/\.lr-main:focus-visible\s*\{[^}]*outline-offset:\s*4px[^}]*border-radius:\s*var\(--radius-control\)/);
+    expect(css).toMatch(/\.list-row:has\(\.lr-main:focus-visible\) \+ \.list-row\s*\{[^}]*border-top-color:\s*transparent/);
+  });
+
   it("no rule gives a focused row a square inset ring (focus-within matches the row itself too)", () => {
     expect(css).not.toMatch(/\.list-row:focus-within/);
   });

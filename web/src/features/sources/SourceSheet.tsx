@@ -60,7 +60,7 @@ function NewChannel({ onClose }: { onClose: () => void }) {
       </div>
       {problem && <p className="error" id="source-handle-error" role="alert">{problem}</p>}
       {general && <p className="error" role="alert">{general}</p>}
-      <p className="muted lead">O canal precisa ter prévia pública (t.me/s/canal).</p>
+      <p className="muted lead">O canal precisa ser público e ter prévia na web.</p>
       <div className="actions">
         <button type="submit" className="btn full" disabled={busy}>{busy ? "Verificando…" : "Adicionar"}</button>
       </div>

@@ -1,11 +1,19 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Source } from "../api/types";
 import { bodyOf, mockFetch, renderApp } from "../test/fixtures";
 import { Fontes } from "./Fontes";
 
-const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+// "há N min" is computed from the clock: freeze it (only Date, so userEvent and waitFor keep their timers)
+const NOW = Date.parse("2026-11-30T12:00:00Z");
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => vi.useRealTimers());
+
+const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
 const vrl: Source = { id: 3, kind: "telegram", name: "VRL Melhores Promoções", handle: "vrlofertas", enabled: true, last_fetch_at: minutesAgo(3), last_error: "", deals_30d: 12, exclusive_30d: 4 };
 const kabum: Source = { id: 4, kind: "telegram", name: "KaBuM!", handle: "ofertaskabum", enabled: true, last_fetch_at: minutesAgo(40), last_error: "timeout", deals_30d: 1, exclusive_30d: 0 };
 const promobit: Source = { id: 5, kind: "promobit", name: "Promobit", handle: "promobit", enabled: false, last_fetch_at: null, last_error: "", deals_30d: 0, exclusive_30d: 0 };
@@ -39,23 +47,35 @@ describe("Fontes", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "VRL Melhores Promoções" }).getAttribute("aria-checked")).toBe("false"));
   });
 
-  it("a channel row opens its sheet, but Promobit has none since it cannot be deleted", async () => {
+  it("a channel row opens its sheet and shows a chevron, but Promobit has neither since it cannot be deleted", async () => {
     withSources([vrl, promobit]);
     const user = userEvent.setup();
     renderApp(<Fontes />);
     await screen.findByRole("switch", { name: "Promobit" });
     expect(within(rowOf("Promobit")).queryByRole("button", { name: /Promobit/ })).toBeNull();
+    expect(rowOf("Promobit").textContent).not.toContain("›");
+    expect(rowOf("VRL Melhores Promoções").textContent).toContain("›");
     await user.click(within(rowOf("VRL Melhores Promoções")).getByRole("button", { name: /VRL Melhores Promoções/ }));
     const sheet = await screen.findByRole("dialog");
     expect(within(sheet).getByRole("button", { name: "Excluir fonte" })).toBeTruthy();
   });
 
-  it("+ Canal do Telegram opens the sheet for a new channel", async () => {
+  it("the switch is beside the channel button, not inside it, so both work from the keyboard", async () => {
     withSources([vrl]);
+    renderApp(<Fontes />);
+    const toggle = await screen.findByRole("switch", { name: "VRL Melhores Promoções" });
+    expect(toggle.closest("button:not([role=switch])")).toBeNull();
+  });
+
+  it("Adicionar canal, the last row of the list, opens the sheet for a new channel with the hint", async () => {
+    withSources([vrl, promobit]);
     const user = userEvent.setup();
     renderApp(<Fontes />);
-    await user.click(await screen.findByRole("button", { name: "+ Canal do Telegram" }));
+    const add = await screen.findByRole("button", { name: "Adicionar canal" });
+    expect(add.closest(".list-group")?.lastElementChild).toBe(add);
+    await user.click(add);
     expect(await screen.findByLabelText("@ do canal")).toBeTruthy();
+    expect(screen.getByText("O canal precisa ser público e ter prévia na web.")).toBeTruthy();
   });
 
   it("a failed toggle is told on the screen", async () => {

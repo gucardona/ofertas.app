@@ -8,7 +8,7 @@ export function ListGroup({ children, className = "" }: { children: ReactNode; c
 
 /**
  * One row. With `onClick` the whole row is a button (label and value form its name); without it, a plain row that can hold
- * `trailing` controls such as a Switch.
+ * `trailing` controls such as a Switch. With both `onClick` and `trailing`, the label area is the button and the trailing control sits beside it.
  */
 export function ListRow({ id, className, label, value, icon, onClick, to, chevron, trailing, disabled }: {
   id?: string;
@@ -24,20 +24,28 @@ export function ListRow({ id, className, label, value, icon, onClick, to, chevro
   disabled?: boolean;
 }) {
   const cls = `list-row ${className ?? ""}`.trim();
-  const content = (
+  const main = (
     <>
       {icon !== undefined && <span className="lr-icon" aria-hidden="true">{icon}</span>}
       <span className="lr-label">{label}</span>
       {value !== undefined && <>{" "}<span className="lr-value">{value}</span></>}
-      {trailing}
-      {chevron && <span className="lr-chevron" aria-hidden="true">›</span>}
     </>
   );
-  if (to) return <Link to={to} className={cls}>{content}</Link>;
-  if (!onClick) return <div className={cls}>{content}</div>;
+  const chev = chevron && <span className="lr-chevron" aria-hidden="true">›</span>;
+  if (to) return <Link to={to} className={cls}>{main}{trailing}{chev}</Link>;
+  if (!onClick) return <div className={cls}>{main}{trailing}{chev}</div>;
+  // a button cannot hold another control: with a trailing Switch the row is a div, the label area is the button, the Switch its sibling
+  if (trailing) {
+    return (
+      <div className={`${cls} split`}>
+        <button type="button" id={id} className="lr-main" onClick={onClick} disabled={disabled}>{main}{chev}</button>
+        {trailing}
+      </div>
+    );
+  }
   return (
     <button type="button" id={id} className={cls} onClick={onClick} disabled={disabled}>
-      {content}
+      {main}{chev}
     </button>
   );
 }
