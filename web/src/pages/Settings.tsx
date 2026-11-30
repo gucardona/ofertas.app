@@ -57,15 +57,21 @@ function Alerts() {
   const toast = useToast();
   const [hour, setHour] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
+  const [sending, setSending] = useState(false);
   const s = settings.data;
   if (!s) return null;
 
+  /** One push at a time: the row is disabled while it is out, and a failure offers to try again from the toast. */
   async function sendTest() {
+    if (sending) return;
+    setSending(true);
     try {
       await api.post("/settings/ntfy-test");
       toast("Notificação de teste enviada");
     } catch (e) {
-      toast(errorMessage(e));
+      toast(errorMessage(e), { action: { label: "Tentar de novo", run: () => void sendTest() } });
+    } finally {
+      setSending(false);
     }
   }
 
@@ -81,7 +87,7 @@ function Alerts() {
   return (
     <>
       <ListGroup>
-        <ListRow label="Enviar notificação de teste" onClick={() => void sendTest()} chevron />
+        <ListRow label="Enviar notificação de teste" value={sending ? "Enviando…" : undefined} onClick={() => void sendTest()} disabled={sending} chevron={!sending} />
         <ListRow
           label="Resumo diário por e-mail"
           value={s.digest_configured ? undefined : "E-mail não configurado no servidor"}
@@ -90,13 +96,13 @@ function Alerts() {
         <div className="list-row">
           <label htmlFor="digest-hour" className="lr-label">Hora do resumo</label>
           <input
-            id="digest-hour" className="desc-input hour-input" type="number" inputMode="numeric" min={0} max={23}
+            id="digest-hour" className="desc-input hour-input" type="text" inputMode="numeric" maxLength={2} autoComplete="off"
             disabled={!s.digest_configured} aria-invalid={problem ? true : undefined} aria-describedby={problem ? "digest-hour-error" : undefined}
             value={hour ?? s.digest_hour} onChange={(e) => setHour(e.target.value)} onBlur={saveHour}
           />
           <span className="muted" aria-hidden="true">h</span>
         </div>
-        <div className="list-row"><span className="lr-label">Claude hoje: {s.review_calls_today} de {s.review_daily_cap}</span></div>
+        <div className="list-row"><span className="lr-label">Claude hoje: {s.review_calls_today} de {s.review_daily_cap} consultas</span></div>
       </ListGroup>
       {problem && <p className="error" id="digest-hour-error" role="alert">{problem}</p>}
     </>

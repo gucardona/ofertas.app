@@ -113,7 +113,7 @@ describe("Settings, avisos", () => {
   it("shows how many Claude calls were used today", async () => {
     mockFetch();
     renderSettings();
-    expect(await screen.findByText("Claude hoje: 12 de 60")).toBeTruthy();
+    expect(await screen.findByText("Claude hoje: 12 de 60 consultas")).toBeTruthy();
   });
 
   it("the test notification is sent and its result told in a toast", async () => {
@@ -130,6 +130,65 @@ describe("Settings, avisos", () => {
     const user = renderSettings();
     await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("As notificações não estão configuradas."));
+  });
+
+  it("while the test notification is out the row is disabled and shows it, so a second tap sends no second push", async () => {
+    let release: () => void = () => {};
+    const fetch = mockFetch((url) => (url === "/api/settings/ntfy-test" ? { status: 204 } : {}));
+    const real = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, init) => (url === "/api/settings/ntfy-test" ? new Promise<Response>((r) => { release = () => void real(url, init).then(r); }) : real(url, init)));
+    const user = renderSettings();
+    const row = await screen.findByRole("button", { name: "Enviar notificação de teste" });
+    await user.click(row);
+    await waitFor(() => expect((screen.getByRole("button", { name: /Enviar notificação de teste/ }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByRole("button", { name: /Enviando…/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Enviar notificação de teste/ }));
+    release();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Enviar notificação de teste" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(1);
+  });
+
+  it("a failed test notification offers Tentar de novo, which sends it again", async () => {
+    let failing = true;
+    const fetch = mockFetch((url) => (url === "/api/settings/ntfy-test" && failing ? { status: 502, body: { error: { code: "bad_gateway", message: "Não foi possível enviar.", fields: {} } } } : { status: 204 }));
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+    failing = false;
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Notificação de teste enviada"));
+    expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(2);
+  });
+
+  it("the hour is a text field with a numeric keyboard, not a number input with spinners", async () => {
+    mockFetch();
+    renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    expect(hour.getAttribute("type")).toBe("text");
+    expect(hour.getAttribute("inputmode")).toBe("numeric");
+  });
+
+  it("leaving the hour untouched, or typing the same one, sends nothing and says nothing", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.click(hour);
+    await user.tab();
+    await user.clear(hour);
+    await user.type(hour, "20");
+    await user.tab();
+    expect(fetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("saving a changed hour says Horário salvo", async () => {
+    mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.clear(hour);
+    await user.type(hour, "7");
+    await user.tab();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Horário salvo"));
   });
 
   it("turning the digest off sends only that field", async () => {
