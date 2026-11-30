@@ -9,7 +9,7 @@ import { appCtx, bodyOf, mockFetch as rawMockFetch } from "../test/fixtures";
 import { ToastProvider } from "../ui/Toast";
 import { Settings } from "./Settings";
 
-const settings: SettingsData = { digest_enabled: true, digest_hour: 20, review_calls_today: 12, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
+const settings: SettingsData = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 12, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
 
 /** Answers GET /api/settings with `settings` (or `over` of it), and everything else with `reply`. */
 function mockFetch(reply: Parameters<typeof rawMockFetch>[0] = {}, over: Partial<SettingsData> = {}) {
