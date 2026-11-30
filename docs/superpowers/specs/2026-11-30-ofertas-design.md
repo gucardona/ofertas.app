@@ -1,6 +1,7 @@
 # ofertas.app — v1 design
 
-Issue: #1. Approved by Gustavo on 2026-11-30; revised after the architect, security and ux reviews the same day.
+Issue: #1. Approved by Gustavo on 2026-11-30; revised after the architect, security and ux reviews the same day,
+and the three open decisions settled by Gustavo (sentence drafts in v2, dedicated sender account, ntfy.sh).
 
 A personal deal radar, sibling of gastos.app (same stack, layout, UI, CI and deploy per `app-standard`). It reads
 public deal sources, matches each deal against Gustavo's topics and notifies only what matches: an ntfy push right
@@ -122,7 +123,9 @@ Token: `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env` (root, 600); Gu
 One rule: each `(deal, topic)` notifies at most once, by push if the topic is urgent, and appears in the next digest
 whatever the channel. A `maybe` that becomes `yes` later is treated the same way when it becomes `yes`.
 
-- **ntfy**, urgent topics only, published as JSON to `OFERTAS_NTFY_URL` with `OFERTAS_NTFY_TOKEN` when set:
+- **ntfy**, urgent topics only, published as JSON to `OFERTAS_NTFY_SERVER` (default `https://ntfy.sh`) on the topic
+  `OFERTAS_NTFY_TOPIC`, a random string of at least 32 characters that acts as the password (Gustavo's choice: no
+  self-hosted ntfy); config refuses a shorter topic, and the topic is never logged:
   - title: deal title (cut at 80 characters) and price ("Sem preço" when missing);
   - message: "Loja · R$ 700 abaixo do teto de TV LG C6" (or "no tópico TV LG C6" without max price), coupon line
     "Cupom OFERTABF20";
@@ -132,7 +135,8 @@ whatever the channel. A `maybe` that becomes `yes` later is treated the same way
   - subject fixed: "Ofertas de hoje" plus the count ("Ofertas de hoje: 7 em 3 tópicos"); no deal text in headers;
   - HTML built with `html/template` plus a plain-text part; sections by topic, each deal with title, price, old price,
     store, coupon and link; footer link to the app's Settings;
-  - SMTP: `OFERTAS_SMTP_ADDR`, `OFERTAS_SMTP_USER`, `OFERTAS_SMTP_PASSWORD`, `OFERTAS_DIGEST_TO`.
+  - SMTP: `OFERTAS_SMTP_ADDR`, `OFERTAS_SMTP_USER`, `OFERTAS_SMTP_PASSWORD`, `OFERTAS_DIGEST_TO`. Sent from a Gmail
+    account created only for this (Gustavo's choice), so the app password stored on the VPS opens no other mailbox.
 
 `internal/radar` owns the loop: fetch → resolve and dedup → match → notify, and the digest scheduler.
 
@@ -203,10 +207,11 @@ deals per source" is a query over `deal_posts` in the last 30 days.
 New untrusted input: scraped HTML, deal text, redirect targets. Controls: SSRF filter and limits (Dedup 1), fetch
 limits (Sources), `http(s)`-only URLs, React escaping and the CSP for the web app, `html/template` and fixed subject for
 e-mail, JSON publishing to ntfy. The Claude worker is a trust boundary: no tools, no MCP, no settings, empty directory,
-closed output schema. Internal API on its own loopback listener plus a bearer token. New secrets: ntfy token, SMTP
-password, internal token, all in the root-only env file. External services: Telegram, Promobit, link shorteners and
+closed output schema. Internal API on its own loopback listener plus a bearer token. New secrets: ntfy topic, SMTP
+password (dedicated sender account), internal token, all in the root-only env file. External services: Telegram, Promobit, link shorteners and
 stores (only HEAD/GET on redirects), ntfy, the SMTP server, Claude through Gustavo's account. Known gaps: anyone who
-posts in a watched channel can steer a `maybe` to `yes`; the SMTP credential's scope (see the open decision).
+posts in a watched channel can steer a `maybe` to `yes`; whoever learns the ntfy topic can read and send
+pushes to Gustavo's phone (accepted: the topic is long, random and only in the root-only env file).
 
 ## Ops
 
