@@ -241,9 +241,10 @@ describe("Login: long labels", () => {
     serve("code");
     const user = renderLogin();
     await user.click(await screen.findByRole("button", { name: "Criar uma conta" }));
-    for (const label of ["Como você gostaria de ser chamado?", "Repita a senha", "Código de convite"]) {
+    for (const label of ["Como você gostaria de ser chamado?", "Código de convite"]) {
       expect(rowOf(label).classList.contains("stacked"), label).toBe(true);
     }
-    for (const label of ["E-mail", "Senha"]) expect(rowOf(label).classList.contains("stacked"), label).toBe(false);
+    // "Repita a senha" fits beside its field even at 360px, like "Senha" right above it.
+    for (const label of ["E-mail", "Senha", "Repita a senha"]) expect(rowOf(label).classList.contains("stacked"), label).toBe(false);
   });
 });
