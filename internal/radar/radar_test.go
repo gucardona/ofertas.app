@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
+	"ofertas/internal/notify"
 	"ofertas/internal/source"
 )
 
@@ -342,6 +344,51 @@ func TestNotifyPending(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// gatedPusher blocks every Send until release is closed, so a test can hold one call in flight.
+type gatedPusher struct {
+	fakePusher
+	entered chan struct{}
+	release chan struct{}
+}
+
+// Send announces the call, waits for the release and then records p.
+func (g *gatedPusher) Send(ctx context.Context, p notify.Push) error {
+	g.entered <- struct{}{}
+	<-g.release
+	return g.fakePusher.Send(ctx, p)
+}
+
+// TestNotifyPendingConcurrentCallsPushOnce checks that a second call made while the first is still sending does
+// not push the same match again.
+func TestNotifyPendingConcurrentCallsPushOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	g := &gatedPusher{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	e.Ntfy = g
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
+	e.addTopic(t, "TV LG C6", false, false, 0, "oled")
+	e.run(t)
+	exec(t, e.db, `UPDATE topics SET urgent = 1`)
+	var wg sync.WaitGroup
+	call := func() {
+		defer wg.Done()
+		if err := e.NotifyPending(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	wg.Add(1)
+	go call()
+	<-g.entered
+	wg.Add(1)
+	go call()
+	time.Sleep(200 * time.Millisecond) // long enough for an unserialized second call to reach Send
+	close(g.release)
+	wg.Wait()
+	if n := len(g.titles()); n != 1 {
+		t.Errorf("pushes = %d, want 1", n)
 	}
 }
 

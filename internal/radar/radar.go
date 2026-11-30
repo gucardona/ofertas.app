@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"ofertas/internal/config"
@@ -73,6 +74,9 @@ type Radar struct {
 	Jitter func() time.Duration
 	// After returns a channel that receives after d; nil means time.After. Tests replace it.
 	After func(d time.Duration) <-chan time.Time
+
+	// pushMu serializes NotifyPending, which the fetch loop and the verdicts handler both call.
+	pushMu sync.Mutex
 }
 
 // now returns the current time.

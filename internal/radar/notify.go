@@ -27,12 +27,14 @@ const (
 
 // NotifyPending pushes every "yes" match of an urgent, active topic that was not notified yet and whose deal was
 // first seen in the last 24 hours, then marks it notified. Hidden matches are skipped. A failed push leaves the
-// match unmarked, so the next call tries again, and stops the batch. Without a Pusher it does nothing. The API
-// calls it when Claude turns a "maybe" into a "yes".
+// match unmarked, so the next call tries again, and stops the batch. Without a Pusher it does nothing. Calls are serialized, so
+// two callers never push the same match. The API calls it when Claude turns a "maybe" into a "yes".
 func (r *Radar) NotifyPending(ctx context.Context) error {
 	if r.Ntfy == nil {
 		return nil
 	}
+	r.pushMu.Lock()
+	defer r.pushMu.Unlock()
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT m.deal_id, m.topic_id, d.title, d.store, d.url, COALESCE(d.price_cents, 0),
