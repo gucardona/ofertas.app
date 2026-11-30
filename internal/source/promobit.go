@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	xhtml "golang.org/x/net/html"
@@ -36,6 +37,48 @@ type Promobit struct {
 	URL string
 	// Client does the request; it carries the timeout.
 	Client *http.Client
+	// OfferBase is where offer pages live; "https://www.promobit.com.br/oferta/" when empty. OfferStatus fetches
+	// nothing outside it.
+	OfferBase string
+}
+
+// ErrNotAnOffer is returned by OfferStatus for a URL that is not a Promobit offer page.
+var ErrNotAnOffer = errors.New("source: not a promobit offer page")
+
+// OfferStatus returns the status Promobit shows for the offer page at offerURL: "APPROVED" while it runs,
+// "FINISHED" once it ended. It refuses any URL outside OfferBase.
+func (p *Promobit) OfferStatus(ctx context.Context, offerURL string) (string, error) {
+	base := p.OfferBase
+	if base == "" {
+		base = promobitOfferBase
+	}
+	if !strings.HasPrefix(offerURL, base) || len(offerURL) == len(base) {
+		return "", ErrNotAnOffer
+	}
+	body, err := get(ctx, p.Client, offerURL)
+	if err != nil {
+		return "", err
+	}
+	raw, err := nextData(body)
+	if err != nil {
+		return "", err
+	}
+	var data struct {
+		Props struct {
+			PageProps struct {
+				ServerOffer struct {
+					Status string `json:"offerStatusName"`
+				} `json:"serverOffer"`
+			} `json:"pageProps"`
+		} `json:"props"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return "", fmt.Errorf("source: decode promobit offer: %w", err)
+	}
+	if data.Props.PageProps.ServerOffer.Status == "" {
+		return "", fmt.Errorf("source: promobit offer page has no status")
+	}
+	return data.Props.PageProps.ServerOffer.Status, nil
 }
 
 // promobitOffer is the part of a Promobit offer this package reads.
