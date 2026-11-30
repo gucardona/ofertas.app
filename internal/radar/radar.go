@@ -49,7 +49,6 @@ type Mailer interface {
 type SourceRow struct {
 	ID         int64
 	Kind       string
-	Name       string
 	Handle     string
 	LastPostID string
 }
@@ -168,7 +167,7 @@ func (r *Radar) RunOnce(ctx context.Context) error {
 // loadSources returns the enabled sources, oldest first.
 func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, kind, name, handle, last_post_id FROM sources WHERE enabled = 1 ORDER BY id`)
+		`SELECT id, kind, handle, last_post_id FROM sources WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load sources: %w", err)
 	}
@@ -176,7 +175,7 @@ func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	var out []SourceRow
 	for rows.Next() {
 		var s SourceRow
-		if err := rows.Scan(&s.ID, &s.Kind, &s.Name, &s.Handle, &s.LastPostID); err != nil {
+		if err := rows.Scan(&s.ID, &s.Kind, &s.Handle, &s.LastPostID); err != nil {
 			return nil, fmt.Errorf("radar: scan source: %w", err)
 		}
 		out = append(out, s)

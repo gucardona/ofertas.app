@@ -29,7 +29,7 @@ import (
 // version is the build identifier, set at link time with -X main.version.
 var version = "dev"
 
-// main dispatches to the invite command or starts the server, exiting with status 1 on error.
+// main runs the invite or review command when asked for one, otherwise starts the server, exiting with status 1 on error.
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "invite" {
 		if err := runInvite(os.Args[2:], os.Getenv, os.Stdout, time.Now()); err != nil {

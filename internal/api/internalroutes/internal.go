@@ -1,7 +1,7 @@
-// Package internal serves the routes of the internal listener, which only `ofertas review` calls: the pairs
+// Package internalroutes serves the routes of the internal listener, which only `ofertas review` calls: the pairs
 // that wait for Claude, Claude's verdicts and the count of Claude calls. It is never reachable through the
 // public server.
-package internal
+package internalroutes
 
 import (
 	"context"
