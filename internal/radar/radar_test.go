@@ -577,3 +577,48 @@ func TestDefaultSource(t *testing.T) {
 		t.Error("an unknown kind should give no source")
 	}
 }
+
+// TestOnChange checks that the radar tells the open screens when a fetch round or an end check changed what they show.
+func TestOnChange(t *testing.T) {
+	t.Parallel()
+	t.Run("every fetch round", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.addSource(t, "vrlofertas", post("1", "TV", 1000))
+		calls := 0
+		e.OnChange = func() { calls++ }
+		if err := e.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 {
+			t.Errorf("OnChange calls after a round = %d, want 1", calls)
+		}
+	})
+	t.Run("an end check only when a deal ended", func(t *testing.T) {
+		t.Parallel()
+		e := newEndedEnv(t, map[string]string{"https://pb/oferta/running/": "APPROVED"})
+		calls := 0
+		e.OnChange = func() { calls++ }
+		if err := e.CheckEnded(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 0 {
+			t.Errorf("OnChange calls with nothing ended = %d, want 0", calls)
+		}
+		e2 := newEndedEnv(t, map[string]string{"https://pb/oferta/ended/": "FINISHED"})
+		e2.OnChange = func() { calls++ }
+		if err := e2.CheckEnded(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 {
+			t.Errorf("OnChange calls after a deal ended = %d, want 1", calls)
+		}
+	})
+	t.Run("nil is fine", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		if err := e.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"io/fs"
 	"log/slog"
@@ -60,13 +61,16 @@ func New(db *sql.DB, cfg config.Config, bus *events.Bus, log *slog.Logger, opts 
 	if o.radar == nil {
 		o.radar = &radar.Radar{DB: db, Cfg: cfg, Log: log, Now: func() time.Time { return env.Now() }}
 	}
+	if o.radar.OnChange == nil {
+		o.radar.OnChange = func() { env.NotifyAll(context.Background()) }
+	}
 	return &Server{
 		Env:      env,
 		auth:     auth.New(env, httpx.NewRateLimiter(10, 15*time.Minute)),
 		deals:    deal.New(env),
 		topics:   topic.New(env, o.radar),
 		sources:  apisource.New(env, o.check),
-		settings: settings.New(env, o.radar.Ntfy),
+		settings: settings.New(env, o.radar.Ntfy, o.radar),
 		collect:  collect.New(env, o.radar),
 		internal: internalroutes.New(env, cfg.InternalToken, o.radar),
 	}

@@ -225,7 +225,7 @@ func (h *Handler) verdicts(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if applied > 0 {
-		h.notifyAll(ctx)
+		h.NotifyAll(ctx)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]int{"applied": applied, "ignored": len(in.Verdicts) - applied})
 	return nil
@@ -260,7 +260,7 @@ func (h *Handler) paused(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h.notifyAll(r.Context())
+	h.NotifyAll(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -277,25 +277,7 @@ func (h *Handler) calls(w http.ResponseWriter, r *http.Request) error {
 		h.Today()).Scan(&n); err != nil {
 		return err
 	}
-	h.notifyAll(r.Context())
+	h.NotifyAll(r.Context())
 	httpx.WriteJSON(w, http.StatusOK, map[string]int{"calls_today": n, "daily_cap": h.Cfg.ReviewDailyCap})
 	return nil
-}
-
-// notifyAll tells the open tabs of every user that the data changed.
-func (h *Handler) notifyAll(ctx context.Context) {
-	rows, err := h.DB.QueryContext(ctx, `SELECT id FROM users`)
-	if err != nil {
-		h.Log.ErrorContext(ctx, "list users to notify", "err", err)
-		return
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	h.NotifyUsers(ids...)
 }

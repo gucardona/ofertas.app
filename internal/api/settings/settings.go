@@ -24,20 +24,31 @@ type Pusher interface {
 	Send(ctx context.Context, p notify.Push) error
 }
 
+// DigestTester sends a test digest. *radar.Radar implements it.
+type DigestTester interface {
+	// SendTestDigest sends the digest e-mail now, without using up the day's digest.
+	SendTestDigest(ctx context.Context) error
+}
+
 // Handler serves the settings routes.
 type Handler struct {
 	*httpx.Env
-	ntfy Pusher
+	ntfy   Pusher
+	digest DigestTester
 }
 
-// New returns a Handler sharing env. ntfy sends the test push; nil means pushes are not configured.
-func New(env *httpx.Env, ntfy Pusher) *Handler { return &Handler{Env: env, ntfy: ntfy} }
+// New returns a Handler sharing env. ntfy sends the test push; nil means pushes are not configured. digest sends the
+// test digest, which the server refuses when the e-mail is not configured.
+func New(env *httpx.Env, ntfy Pusher, digest DigestTester) *Handler {
+	return &Handler{Env: env, ntfy: ntfy, digest: digest}
+}
 
 // Routes registers the settings routes on mux; user wraps the handlers that need a signed-in user.
 func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.Handler) {
 	mux.Handle("GET /api/settings", user(h.get))
 	mux.Handle("PUT /api/settings", user(h.put))
 	mux.Handle("POST /api/settings/ntfy-test", user(h.ntfyTest))
+	mux.Handle("POST /api/settings/digest-test", user(h.digestTest))
 	mux.Handle("GET /api/review", user(h.review))
 }
 
@@ -211,5 +222,19 @@ func (h *Handler) review(w http.ResponseWriter, r *http.Request) error {
 		out.State, out.ResumesAt = "cap", &midnight
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// digestTest sends the digest e-mail now, as a test, so the person can see it and check the sender setup.
+func (h *Handler) digestTest(w http.ResponseWriter, r *http.Request) error {
+	if !h.Cfg.DigestEnabled() {
+		return httpx.ErrConflict("O resumo por e-mail não está configurado neste servidor.")
+	}
+	if err := h.digest.SendTestDigest(r.Context()); err != nil {
+		h.Log.WarnContext(r.Context(), "send test digest", "err", err)
+		return &httpx.APIError{Status: http.StatusBadGateway, Code: "upstream",
+			Message: "Não foi possível enviar o resumo de teste."}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	return nil
 }

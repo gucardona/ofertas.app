@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,4 +207,39 @@ func deref(s *string) string {
 		return "<nil>"
 	}
 	return *s
+}
+
+// withDigest turns the digest on in a test app.
+func withDigest(c *config.Config) {
+	c.SMTPAddr, c.SMTPUser, c.SMTPPassword, c.DigestTo, c.DigestFrom = "smtp.example:587", "resend", "k", "eu@example.com", "Ofertas <ofertas@example.com>"
+}
+
+func TestDigestTest(t *testing.T) {
+	app, ana := newApp(t, withDigest)
+	var out map[string]bool
+	ana.Do("POST", "/api/settings/digest-test", nil, 200, &out)
+	subjects := app.Mails().Subjects()
+	if !out["ok"] || len(subjects) != 1 || !strings.HasPrefix(subjects[0], "[Teste] Ofertas de hoje") {
+		t.Fatalf("out = %v, subjects = %q", out, subjects)
+	}
+
+	app.Mails().Fail(errors.New("smtp down"))
+	var bad errorBody
+	if got := ana.DoRaw("POST", "/api/settings/digest-test", nil, &bad); got != 502 {
+		t.Fatalf("failing send: status %d, want 502", got)
+	}
+	if bad.Error.Message != "Não foi possível enviar o resumo de teste." {
+		t.Errorf("message = %q", bad.Error.Message)
+	}
+}
+
+func TestDigestTestWithoutDigest(t *testing.T) {
+	_, ana := newApp(t, nil)
+	var out errorBody
+	if got := ana.DoRaw("POST", "/api/settings/digest-test", nil, &out); got != 409 {
+		t.Fatalf("status %d, want 409", got)
+	}
+	if out.Error.Message != "O resumo por e-mail não está configurado neste servidor." {
+		t.Errorf("message = %q", out.Error.Message)
+	}
 }

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -68,4 +69,17 @@ func TestSSENeedsASession(t *testing.T) {
 	if status := app.Anon().Status("GET", "/api/events", nil); status != 401 {
 		t.Fatalf("status %d, want 401", status)
 	}
+}
+
+// TestRadarChangesNotifyOpenTabs checks that what the background jobs change reaches an open screen without a reload.
+func TestRadarChangesNotifyOpenTabs(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	stream := apitest.OpenStream(t, ana)
+	app.Exec(`UPDATE sources SET enabled = 0`)
+
+	if err := app.Radar().RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	expectChanged(t, stream, "an open tab after a fetch round")
 }

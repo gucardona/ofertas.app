@@ -247,3 +247,69 @@ func appURL(publicURL string, topicID int64) string {
 	}
 	return publicURL + "/?t=" + strconv.FormatInt(topicID, 10)
 }
+
+// ErrNoMailer is returned by SendTestDigest when the digest is not configured on this server.
+var ErrNoMailer = errors.New("radar: the digest is not configured")
+
+// testDigestLimit is how many deals the test digest holds at most.
+const testDigestLimit = 5
+
+// SendTestDigest sends the digest e-mail now so the person can see it and check the sender setup. It holds the latest
+// confirmed deals that are not hidden or ended, whether or not they went out before, or one sample deal when there are
+// none. The subject starts with "[Teste]". It changes nothing: no deal is marked as sent and the day's digest is not
+// used up.
+func (r *Radar) SendTestDigest(ctx context.Context) error {
+	if r.Mailer == nil {
+		return ErrNoMailer
+	}
+	data := notify.DigestData{}
+	if r.Cfg.PublicURL != "" {
+		data.SettingsURL = r.Cfg.PublicURL + "/ajustes"
+	}
+	rows, err := r.DB.QueryContext(ctx,
+		`SELECT t.name, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
+		        COALESCE(d.coupon, ''), COALESCE(d.image_url, ''),
+		        COALESCE((SELECT s.name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		                  WHERE p.deal_id = d.id ORDER BY p.id LIMIT 1), '')
+		 FROM matches m
+		 JOIN deals d ON d.id = m.deal_id
+		 JOIN topics t ON t.id = m.topic_id
+		 WHERE m.verdict = 'yes' AND m.hidden_at IS NULL AND t.paused = 0 AND d.ended_at IS NULL
+		 ORDER BY d.first_seen_at DESC, d.id DESC LIMIT ?`, testDigestLimit)
+	if err != nil {
+		return fmt.Errorf("radar: load test digest: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	byTopic := map[string]int{}
+	for rows.Next() {
+		var topic string
+		var d notify.Deal
+		if err := rows.Scan(&topic, &d.Title, &d.Store, &d.URL, &d.PriceCents, &d.OldPriceCents, &d.Coupon, &d.ImageURL, &d.Source); err != nil {
+			return fmt.Errorf("radar: scan test digest: %w", err)
+		}
+		i, ok := byTopic[topic]
+		if !ok {
+			i = len(data.Topics)
+			byTopic[topic] = i
+			data.Topics = append(data.Topics, notify.DigestTopic{Name: topic})
+		}
+		data.Topics[i].Deals = append(data.Topics[i].Deals, d)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("radar: load test digest: %w", err)
+	}
+	if len(data.Topics) == 0 {
+		data.Topics = []notify.DigestTopic{{Name: "Exemplo", Deals: []notify.Deal{{
+			Title: "Oferta de exemplo: o resumo aparece assim", Store: "Loja", Source: "ofertas",
+			URL: r.Cfg.PublicURL, PriceCents: 129900, OldPriceCents: 189900, Coupon: "EXEMPLO10",
+		}}}}
+	}
+	subject, htmlBody, textBody, err := notify.Render(data)
+	if err != nil {
+		return fmt.Errorf("radar: render test digest: %w", err)
+	}
+	if err := r.Mailer.Send("[Teste] "+subject, htmlBody, textBody); err != nil {
+		return fmt.Errorf("radar: send test digest: %w", err)
+	}
+	return nil
+}
