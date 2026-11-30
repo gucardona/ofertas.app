@@ -1,0 +1,73 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ana, mockFetch } from "../test/fixtures";
+import { App } from "./App";
+
+function renderAt(route: string) {
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[route]}><App /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal("EventSource", class { onmessage = null; close() {} });
+});
+
+describe("App routes", () => {
+  it.each([
+    ["/", "Ofertas"],
+    ["/topicos", "Tópicos"],
+    ["/fontes", "Fontes"],
+    ["/ajustes", "Ajustes"],
+  ])("%s shows its screen", async (route, title) => {
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    renderAt(route);
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
+  });
+
+  it("an unknown address goes to Ofertas", async () => {
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    renderAt("/nao-existe");
+    expect(await screen.findByRole("heading", { level: 1, name: "Ofertas" })).toBeTruthy();
+  });
+
+  it("without a session it lands on the login", async () => {
+    mockFetch((url) => (url === "/api/me" ? { status: 401, body: { error: { code: "unauthenticated", message: "Faça login para continuar" } } } : { body: [] }));
+    renderAt("/topicos");
+    expect(await screen.findByRole("button", { name: "Entrar" })).toBeTruthy();
+  });
+
+  it("the + button opens the Novo tópico sheet, and Fechar closes it", async () => {
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    renderAt("/");
+    await screen.findByRole("heading", { level: 1, name: "Ofertas" });
+    await userEvent.click(screen.getAllByRole("button", { name: "Novo tópico" })[0]);
+    const sheet = await screen.findByRole("dialog");
+    expect(sheet.textContent).toContain("Novo tópico");
+    await userEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the N shortcut opens the sheet, except while typing", async () => {
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    renderAt("/ajustes");
+    await screen.findByRole("heading", { level: 1, name: "Ajustes" });
+    await userEvent.type(screen.getByLabelText("Seu nome"), "n");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(document.body);
+    await userEvent.keyboard("n");
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  it("a failed load offers retry and sign out", async () => {
+    mockFetch((url) => (url === "/api/me" ? { status: 500, body: { error: { code: "internal", message: "Erro interno" } } } : { body: [] }));
+    renderAt("/");
+    expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sair" })).toBeTruthy();
+  });
+});

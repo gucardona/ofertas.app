@@ -1,0 +1,103 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Each test creates new users: unique emails avoid depending on execution order.
+const unique = (name: string) => `${name.toLowerCase()}.${Date.now()}.${Math.floor(Math.random() * 1e6)}@example.com`;
+const password = "senha-de-teste-123";
+// Sign-up is rate limited per IP (10 per 15 minutes) and every test here signs up, so each browser context
+// gets its own address; the server trusts X-Forwarded-For from loopback.
+const fakeIP = () => ({ "X-Forwarded-For": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` });
+test.beforeEach(async ({ context }) => context.setExtraHTTPHeaders(fakeIP()));
+
+const inviteCode = "e2e-invite-code"; // same value as OFERTAS_INVITE_CODE in playwright.config.ts
+
+async function signUp(page: Page, name: string, email = unique(name), code = inviteCode) {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/); // without a session, it lands on the login
+  // the toggle only shows once the server has said how sign-up works, so the field decision below is stable
+  await page.getByRole("button", { name: "Criar uma conta" }).click();
+  await page.getByLabel("Como você gostaria de ser chamado?").fill(name);
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByLabel("Repita a senha").fill(password);
+  // the very first account of a fresh database needs no code; every later one does
+  const codeField = page.getByLabel("Código de convite");
+  if (await codeField.count()) await codeField.fill(code);
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  return email;
+}
+
+/** signUp, then waits for the first screen. */
+async function signUpAndEnter(page: Page, name: string) {
+  const email = await signUp(page, name);
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+  return email;
+}
+
+test("sign up lands on Ofertas, and the three destinations are empty", async ({ page }) => {
+  await signUpAndEnter(page, "Ana");
+  await expect(page.getByText("Crie um tópico e o app avisa quando aparecer uma oferta.")).toBeVisible();
+
+  const nav = page.getByRole("navigation", { name: "Navegação" }).filter({ visible: true });
+  await nav.getByRole("link", { name: "Tópicos" }).click();
+  await expect(page).toHaveURL(/\/topicos$/);
+  await expect(page.getByRole("heading", { name: "Tópicos" })).toBeVisible();
+  await expect(page.getByText(/Nenhum tópico ainda/)).toBeVisible();
+
+  await nav.getByRole("link", { name: "Fontes" }).click();
+  await expect(page).toHaveURL(/\/fontes$/);
+  await expect(page.getByRole("heading", { name: "Fontes" })).toBeVisible();
+});
+
+test("the + button opens the Novo tópico sheet", async ({ page }) => {
+  await signUpAndEnter(page, "Beto");
+  await page.getByRole("button", { name: "Novo tópico" }).filter({ visible: true }).first().click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByRole("heading", { name: "Novo tópico" })).toBeVisible();
+  await sheet.getByRole("button", { name: "Fechar" }).click();
+  await expect(sheet).toBeHidden();
+});
+
+test("session: sign out and back in, with a wrong password rejected", async ({ page }) => {
+  const email = await signUpAndEnter(page, "Caio");
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha", { exact: true }).fill("errada-errada");
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByText("E-mail ou senha incorretos")).toBeVisible();
+
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+});
+
+test("layout follows the viewport: bottom nav on a phone, sidebar on a desktop", async ({ page, isMobile }) => {
+  await signUpAndEnter(page, "Lia");
+  const bottomNav = page.locator("nav.tabbar");
+  const sidebar = page.locator("aside.sidebar");
+  if (isMobile) {
+    await expect(bottomNav).toBeVisible();
+    await expect(sidebar).toBeHidden();
+  } else {
+    await expect(sidebar).toBeVisible();
+    await expect(bottomNav).toBeHidden();
+  }
+});
+
+test("invite code: a wrong code is refused, the right one creates the account", async ({ page }) => {
+  await signUpAndEnter(page, "Dona"); // makes sure an account exists, so the next sign-ups need the code
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await signUp(page, "Intruso", unique("Intruso"), "not-the-right-code");
+  await expect(page.getByText("O cadastro está fechado. Peça um convite.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeHidden();
+
+  // same form, now with the right code
+  await page.getByLabel("Código de convite").fill(inviteCode);
+  await page.getByRole("button", { name: "Criar conta" }).click();
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+});
