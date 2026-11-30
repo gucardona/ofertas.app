@@ -78,3 +78,13 @@ export interface Collect {
   last_run_at: string | null;
   next_run_at: string | null;
 }
+
+/** Whether Claude is reviewing the deals under review, as GET /api/review returns it. */
+export interface Review {
+  /** "cap": today's calls are used up; "plan_limit": Claude stopped answering (the plan's usage limit). */
+  state: "ok" | "cap" | "plan_limit";
+  /** When Claude comes back; null when unknown or while it works. */
+  resumes_at: string | null;
+  calls_today: number;
+  daily_cap: number;
+}

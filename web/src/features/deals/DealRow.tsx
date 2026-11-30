@@ -34,7 +34,14 @@ const metaParts = (d: Deal, review: boolean, showTopic: boolean) =>
  * One match. The title, meta and price are a single link to the deal; the coupon chip (copies its code) and the hide button
  * are separate controls beside it, since a control cannot live inside a link.
  */
-export function DealRow({ deal, review = false, showTopic = true, onHide }: { deal: Deal; review?: boolean; showTopic?: boolean; onHide: (d: Deal) => void }) {
+export function DealRow({ deal, review = false, showTopic = true, onHide, onDecide }: {
+  deal: Deal;
+  review?: boolean;
+  showTopic?: boolean;
+  onHide: (d: Deal) => void;
+  /** Under review: decide by hand, "yes" (Confirmar) or "no" (Descartar). */
+  onDecide?: (d: Deal, verdict: "yes" | "no") => void;
+}) {
   const toast = useToast();
   const copy = () => {
     void navigator.clipboard?.writeText(deal.coupon).then(() => toast("Cupom copiado"), () => toast("Não foi possível copiar o cupom"));
@@ -71,6 +78,12 @@ export function DealRow({ deal, review = false, showTopic = true, onHide }: { de
       <div className="deal-body">
         {href ? <a className="deal-link" href={href} target="_blank" rel="noopener noreferrer">{content}</a> : <div className="deal-link">{content}</div>}
         {deal.coupon && <button type="button" className="chip coupon" onClick={copy}>Cupom {deal.coupon}</button>}
+        {review && onDecide && (
+          <div className="decide">
+            <button type="button" className="chip" onClick={() => onDecide(deal, "yes")}>Confirmar</button>
+            <button type="button" className="chip" onClick={() => onDecide(deal, "no")}>Descartar</button>
+          </div>
+        )}
       </div>
       <button type="button" className="icon-btn deal-hide" aria-label="Não é do meu interesse" onClick={() => onHide(deal)}><Icon name="eye-off" /></button>
     </li>
