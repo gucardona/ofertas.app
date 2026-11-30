@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { api } from "./client";
-import type { DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
+import type { Collect, DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
 
 // Every query of the app's data (deals, topics, sources) has a key that starts with "data", so a single
 // invalidation refreshes all of it.
@@ -97,3 +97,11 @@ export const useSources = () =>
   useQuery({ queryKey: ["data", "sources"], queryFn: async () => (await api.get<{ sources: Source[] }>("/sources")).sources });
 
 export const useSettings = () => useQuery({ queryKey: ["data", "settings"], queryFn: () => api.get<Settings>("/settings") });
+
+/** The fetch loop: polled every `runningMs` while a round runs (so the end shows quickly), every `idleMs` otherwise. */
+export const useCollect = (runningMs: number, idleMs: number) =>
+  useQuery({
+    queryKey: ["collect"],
+    queryFn: () => api.get<Collect>("/collect"),
+    refetchInterval: (q) => (q.state.data?.running ? runningMs : idleMs),
+  });

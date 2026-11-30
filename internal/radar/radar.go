@@ -76,6 +76,9 @@ type Radar struct {
 
 	// pushMu serializes NotifyPending, which the fetch loop and the verdicts handler both call.
 	pushMu sync.Mutex
+	// stateMu guards state, which Loop writes and Status and RunNow read.
+	stateMu sync.Mutex
+	state   loopState
 }
 
 // now returns the current time.
@@ -116,17 +119,22 @@ func DefaultSource(s SourceRow) source.Source {
 }
 
 // Loop runs RunOnce right away and then once per interval, plus or minus up to 30 seconds so the requests do not
-// fall on the same second, until ctx is cancelled.
+// fall on the same second, until ctx is cancelled. RunNow starts the next round early.
 func (r *Radar) Loop(ctx context.Context, interval time.Duration) {
+	wake := r.startLoop()
+	defer r.stopLoop()
 	for {
+		r.beginRound()
 		if err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			r.Log.Error("fetch round", "err", err)
 		}
 		wait := max(interval+r.jitter(), 0)
+		r.endRound(wait)
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.after(wait):
+		case <-wake:
 		}
 	}
 }

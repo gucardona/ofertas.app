@@ -22,6 +22,7 @@ function api({ topics = [gpu, ssd], deals = [], review = [], reviewCount = revie
     if (init.method === "POST") return { status: 204 };
     if (url === "/api/topics") return { body: { topics } };
     if (url === "/api/sources") return { body: { sources } };
+    if (url === "/api/collect") return { body: { enabled: true, running: false, last_run_at: "2026-11-30T11:58:00Z", next_run_at: "2026-11-30T12:03:00Z" } };
     if (url.startsWith("/api/deals")) return { body: { deals: url.includes("status=review") ? review : deals, review_count: reviewCount } };
     return {};
   });
@@ -38,6 +39,13 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Ofertas", () => {
+  it("shows when the sources are fetched next, with a button to fetch now", async () => {
+    api();
+    renderApp(<Ofertas />, appCtx());
+    expect(await screen.findByText(/^Próxima busca às \d{2}:\d{2} · última há 2 min$/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Buscar agora" })).toBeTruthy();
+  });
+
   it("shows a deal with its title, where and when it came from, topic and prices", async () => {
     api({ deals: [deal()] });
     renderApp(<Ofertas />);

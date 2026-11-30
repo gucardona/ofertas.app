@@ -68,3 +68,11 @@ export interface Settings {
   ntfy_configured: boolean;
   digest_configured: boolean;
 }
+
+/** The fetch loop, as GET /api/collect returns it. The times are null until the first round ends. */
+export interface Collect {
+  enabled: boolean;
+  running: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+}

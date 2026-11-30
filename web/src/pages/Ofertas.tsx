@@ -5,6 +5,7 @@ import { useDeals, useSources, useTopics } from "../api/queries";
 import type { Deal, DealStatus, Topic } from "../api/types";
 import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
+import { CollectBar } from "../features/collect/CollectBar";
 import { DealRow } from "../features/deals/DealRow";
 import { TopicSheet } from "../features/topics/TopicSheet";
 import { useAction, useUndo } from "../hooks/useAction";
@@ -94,7 +95,7 @@ export function Ofertas() {
     <>
       <PageBar />
       <h1 className="page-title">Ofertas</h1>
-      <div className="list-col">{body}</div>
+      <div className="list-col"><CollectBar />{body}</div>
       <TopicSheet topic={editing} onClose={() => setEditing(null)} />
     </>
   );
