@@ -203,8 +203,10 @@ func TestResolveReadsAtMost64KB(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		// 32 MB: far more than loopback socket buffers can absorb, so only a reader that stops early
+		// keeps the server from writing all of it.
 		chunk := make([]byte, 32<<10)
-		for i := 0; i < 64; i++ {
+		for i := 0; i < 1024; i++ {
 			n, err := w.Write(chunk)
 			sent.Add(int64(n))
 			if err != nil {
@@ -221,8 +223,8 @@ func TestResolveReadsAtMost64KB(t *testing.T) {
 	if _, err := r.Resolve(context.Background(), srv.URL+"/big"); err != nil {
 		t.Fatal(err)
 	}
-	if got := sent.Load(); got >= 2<<20 {
-		t.Errorf("server wrote the whole 2 MB body (%d); the resolver should stop at 64 KB", got)
+	if got := sent.Load(); got >= 32<<20 {
+		t.Errorf("server wrote the whole 32 MB body (%d); the resolver should stop at 64 KB", got)
 	}
 }
 
