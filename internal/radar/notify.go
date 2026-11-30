@@ -69,7 +69,7 @@ func (r *Radar) NotifyPending(ctx context.Context) error {
 	}
 
 	for _, p := range list {
-		if err := r.Ntfy.Send(ctx, notify.PushFor(p.deal, p.topic, r.Cfg.PublicURL)); err != nil {
+		if err := r.Ntfy.Send(ctx, notify.PushFor(p.deal, p.topic, appURL(r.Cfg.PublicURL, p.topicID))); err != nil {
 			return fmt.Errorf("radar: send push: %w", err)
 		}
 		if _, err := r.DB.ExecContext(ctx,
@@ -233,4 +233,13 @@ func (r *Radar) digestData(ctx context.Context, now time.Time) (notify.DigestDat
 		return data, nil, fmt.Errorf("radar: load digest: %w", err)
 	}
 	return data, keys, nil
+}
+
+// appURL returns the link of the "Abrir no app" button: the Ofertas screen filtered to one topic. It is empty
+// when the public URL is not set.
+func appURL(publicURL string, topicID int64) string {
+	if publicURL == "" {
+		return ""
+	}
+	return publicURL + "/?t=" + strconv.FormatInt(topicID, 10)
 }

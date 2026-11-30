@@ -3,6 +3,7 @@ package radar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -65,14 +66,18 @@ func TestRunOncePushCarriesTheAppLink(t *testing.T) {
 		e := newEnv(t)
 		e.Cfg.PublicURL = publicURL
 		e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6 55", 700000))
-		e.addTopic(t, "TV LG C6", true, false, 0, "oled")
+		topicID := e.addTopic(t, "TV LG C6", true, false, 0, "oled")
 		e.run(t)
 		if len(e.push.pushes) != 1 {
 			t.Fatalf("pushes = %d, want 1", len(e.push.pushes))
 		}
+		want := ""
+		if publicURL != "" {
+			want = fmt.Sprintf("%s/?t=%d", publicURL, topicID)
+		}
 		p := e.push.pushes[0]
-		if p.AppURL != publicURL || p.Click != "https://short.example/1" {
-			t.Errorf("push = %+v, want app URL %q and the deal link", p, publicURL)
+		if p.AppURL != want || p.Click != "https://short.example/1" {
+			t.Errorf("push = %+v, want app URL %q and the deal link", p, want)
 		}
 	}
 }
