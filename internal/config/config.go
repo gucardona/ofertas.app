@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -55,6 +56,9 @@ type Config struct {
 	SMTPUser     string
 	SMTPPassword string
 	DigestTo     string
+	// DigestFrom is the digest's sender, from OFERTAS_DIGEST_FROM; the SMTP user when that is not set. A sending
+	// service whose SMTP user is not an address (Resend's is "resend") needs it.
+	DigestFrom string
 }
 
 // Load reads the configuration from getenv (os.Getenv in production) and fails early on invalid values.
@@ -120,6 +124,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := checkDigest(c); err != nil {
 		return Config{}, err
 	}
+	if c.DigestFrom, err = parseDigestFrom(strings.TrimSpace(getenv("OFERTAS_DIGEST_FROM")), c); err != nil {
+		return Config{}, err
+	}
 	return c, nil
 }
 
@@ -154,6 +161,21 @@ func parsePublicURL(raw string) (string, error) {
 		return "", fmt.Errorf("invalid OFERTAS_PUBLIC_URL: %q (an absolute http or https URL)", raw)
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+// parseDigestFrom validates OFERTAS_DIGEST_FROM: empty means the SMTP user; otherwise an address, optionally with
+// a display name, on one line, and only when the digest is configured.
+func parseDigestFrom(raw string, c Config) (string, error) {
+	if raw == "" {
+		return c.SMTPUser, nil
+	}
+	if !c.DigestEnabled() {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: set the OFERTAS_SMTP_* and OFERTAS_DIGEST_TO settings too")
+	}
+	if _, err := mail.ParseAddress(raw); err != nil || strings.ContainsAny(raw, "\r\n") {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: %q is not an e-mail address", raw)
+	}
+	return raw, nil
 }
 
 // checkDigest requires the four digest settings to be all set or all empty.

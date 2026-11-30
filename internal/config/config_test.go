@@ -221,6 +221,47 @@ func TestLoadDigest(t *testing.T) {
 	}
 }
 
+func TestLoadDigestFrom(t *testing.T) {
+	smtp := map[string]string{
+		"OFERTAS_SMTP_ADDR": "smtp.resend.com:587", "OFERTAS_SMTP_USER": "resend",
+		"OFERTAS_SMTP_PASSWORD": "secret", "OFERTAS_DIGEST_TO": "eu@example.com",
+	}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range smtp {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	tests := []struct {
+		name    string
+		give    map[string]string
+		want    string
+		wantErr bool
+	}{
+		{name: "defaults to the SMTP user", give: with(map[string]string{"OFERTAS_SMTP_USER": "radar@example.com"}), want: "radar@example.com"},
+		{name: "a sender of its own", give: with(map[string]string{"OFERTAS_DIGEST_FROM": "ofertas@gupa.example"}), want: "ofertas@gupa.example"},
+		{name: "a display name", give: with(map[string]string{"OFERTAS_DIGEST_FROM": "Ofertas <ofertas@gupa.example>"}), want: "Ofertas <ofertas@gupa.example>"},
+		{name: "not an address", give: with(map[string]string{"OFERTAS_DIGEST_FROM": "ofertas"}), wantErr: true},
+		{name: "a line break", give: with(map[string]string{"OFERTAS_DIGEST_FROM": "a@b.example\nBcc: x@y.example"}), wantErr: true},
+		{name: "without the digest settings", give: map[string]string{"OFERTAS_DIGEST_FROM": "ofertas@gupa.example"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(env(tt.give))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && c.DigestFrom != tt.want {
+				t.Errorf("DigestFrom = %q, want %q", c.DigestFrom, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadCollect(t *testing.T) {
 	tests := []struct {
 		name    string

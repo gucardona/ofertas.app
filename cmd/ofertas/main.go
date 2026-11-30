@@ -66,7 +66,7 @@ func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 		r.Ntfy = notify.Ntfy{Server: cfg.NtfyServer, Topic: cfg.NtfyTopic}
 	}
 	if cfg.DigestEnabled() {
-		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SMTPUser, To: cfg.DigestTo}
+		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.DigestFrom, To: cfg.DigestTo}
 	}
 	return r
 }

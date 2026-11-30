@@ -122,6 +122,23 @@ deploy can run code as the user that runs it.
 Check with `systemctl list-timers ofertas-review.timer` and `journalctl -u ofertas-review -n 50 --no-pager`. A run with
 nothing pending ends right away without calling Claude. Ajustes in the app shows how many Claude calls were made today.
 
+### Daily digest (Resend)
+
+The digest goes out through Resend's SMTP relay, from an address of the apps' domain; no mailbox is needed. Once,
+in Resend: add the domain, put the DNS records it shows (SPF and DKIM) in the domain's DNS, wait for "Verified", and
+create an API key with sending access only. Then add to `/etc/ofertas/production.env` (the key is the SMTP password;
+type it into the file, never into a chat):
+
+```ini
+OFERTAS_SMTP_ADDR=smtp.resend.com:587
+OFERTAS_SMTP_USER=resend
+OFERTAS_SMTP_PASSWORD=<the Resend API key>
+OFERTAS_DIGEST_FROM=Ofertas <ofertas@<domain>>
+OFERTAS_DIGEST_TO=<the address that receives the digest>
+```
+
+Restart with `systemctl restart ofertas@production`. Ajustes then shows the digest switch and its hour.
+
 ## 4. HTTPS (Caddy)
 
 Caddy forwards `text/event-stream` without buffering, so SSE works. The internal API is never reachable from outside: Caddy answers 404 for `/internal/*` even though the internal listener is on another port.
