@@ -1,0 +1,162 @@
+// Package deal serves the deals the person sees in Ofertas: the matches of each topic, and hiding one.
+package deal
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"ofertas/internal/api/httpx"
+)
+
+// listLimit is the most matches one list returns.
+const listLimit = 200
+
+// Handler serves the deal routes.
+type Handler struct {
+	*httpx.Env
+}
+
+// New returns a Handler sharing env.
+func New(env *httpx.Env) *Handler { return &Handler{Env: env} }
+
+// Routes registers the deal routes on mux; user wraps the handlers that need a signed-in user.
+func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.Handler) {
+	mux.Handle("GET /api/deals", user(h.list))
+	mux.Handle("POST /api/matches/hide", user(h.hide))
+	mux.Handle("POST /api/matches/unhide", user(h.unhide))
+}
+
+// topicRef names the topic a deal matched.
+type topicRef struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// dealDTO is one match as the web shows it: a deal seen through one topic. A price of 0 means unknown.
+type dealDTO struct {
+	ID            int64    `json:"id"`
+	Title         string   `json:"title"`
+	Store         string   `json:"store"`
+	URL           string   `json:"url"`
+	PriceCents    int64    `json:"price_cents"`
+	OldPriceCents int64    `json:"old_price_cents"`
+	Coupon        string   `json:"coupon"`
+	FirstSeenAt   string   `json:"first_seen_at"`
+	Sources       []string `json:"sources"`
+	Topic         topicRef `json:"topic"`
+	Hidden        bool     `json:"hidden"`
+}
+
+// list returns the matches of one status, newest deal first, at most 200. Hidden matches are left out unless
+// hidden=1. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	verdict := ""
+	switch q.Get("status") {
+	case "", "confirmed":
+		verdict = "yes"
+	case "review":
+		verdict = "maybe"
+	default:
+		return httpx.ErrBadRequest("Filtro inválido")
+	}
+	var topicID int64
+	if v := q.Get("topic"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return httpx.ErrBadRequest("Tópico inválido")
+		}
+		topicID = id
+	}
+	withHidden := 0
+	if q.Get("hidden") == "1" {
+		withHidden = 1
+	}
+
+	rows, err := h.DB.QueryContext(r.Context(),
+		`SELECT d.id, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
+		        COALESCE(d.coupon, ''), d.first_seen_at,
+		        COALESCE((SELECT group_concat(name, char(31)) FROM (
+		          SELECT DISTINCT s.name AS name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		          WHERE p.deal_id = d.id ORDER BY s.name)), ''),
+		        t.id, t.name, m.hidden_at IS NOT NULL
+		 FROM matches m
+		 JOIN deals d ON d.id = m.deal_id
+		 JOIN topics t ON t.id = m.topic_id
+		 WHERE m.verdict = ? AND (? = 0 OR m.topic_id = ?) AND (? = 1 OR m.hidden_at IS NULL)
+		 ORDER BY d.first_seen_at DESC, d.id DESC, t.id LIMIT ?`,
+		verdict, topicID, topicID, withHidden, listLimit)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	deals := []dealDTO{}
+	for rows.Next() {
+		var d dealDTO
+		var names string
+		if err := rows.Scan(&d.ID, &d.Title, &d.Store, &d.URL, &d.PriceCents, &d.OldPriceCents, &d.Coupon,
+			&d.FirstSeenAt, &names, &d.Topic.ID, &d.Topic.Name, &d.Hidden); err != nil {
+			return err
+		}
+		d.Sources = []string{}
+		if names != "" {
+			d.Sources = strings.Split(names, "\x1f")
+		}
+		deals = append(deals, d)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	var review int
+	if err := h.DB.QueryRowContext(r.Context(),
+		`SELECT COUNT(*) FROM matches WHERE verdict = 'maybe' AND hidden_at IS NULL AND (? = 0 OR topic_id = ?)`,
+		topicID, topicID).Scan(&review); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deals": deals, "review_count": review})
+	return nil
+}
+
+// pair identifies one match.
+type pair struct {
+	DealID  int64 `json:"deal_id"`
+	TopicID int64 `json:"topic_id"`
+}
+
+// hide hides a match from the lists, so the person stops seeing it.
+func (h *Handler) hide(w http.ResponseWriter, r *http.Request) error {
+	return h.setHidden(w, r, true)
+}
+
+// unhide brings a hidden match back.
+func (h *Handler) unhide(w http.ResponseWriter, r *http.Request) error {
+	return h.setHidden(w, r, false)
+}
+
+// setHidden marks or clears hidden_at of the match in the request, answering 404 when there is no such match.
+func (h *Handler) setHidden(w http.ResponseWriter, r *http.Request, hide bool) error {
+	var in pair
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if in.DealID <= 0 || in.TopicID <= 0 {
+		return httpx.ErrBadRequest("Informe a oferta e o tópico")
+	}
+	var at any
+	if hide {
+		at = httpx.Stamp(h.Now())
+	}
+	res, err := h.DB.ExecContext(r.Context(), `UPDATE matches SET hidden_at = ? WHERE deal_id = ? AND topic_id = ?`,
+		at, in.DealID, in.TopicID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return httpx.ErrNotFoundMsg("Oferta não encontrada")
+	}
+	h.Mutated(r)
+	httpx.NoContent(w)
+	return nil
+}

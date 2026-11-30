@@ -127,3 +127,18 @@ func IsUnique(err error) bool {
 
 // NotifyUsers tells every open connection of these users that something changed.
 func (s *Env) NotifyUsers(ids ...int64) { s.Bus.Notify(ids...) }
+
+// Today returns the current date, YYYY-MM-DD, in the configured time zone (UTC when none is set).
+func (s *Env) Today() string {
+	loc := s.Cfg.Location
+	if loc == nil {
+		loc = time.UTC
+	}
+	return s.Now().In(loc).Format(DateLayout)
+}
+
+// Stamp formats t as a stored timestamp (UTC, second precision).
+func Stamp(t time.Time) string { return t.UTC().Format(TSLayout) }
+
+// NoContent answers 204 with an empty body.
+func NoContent(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }

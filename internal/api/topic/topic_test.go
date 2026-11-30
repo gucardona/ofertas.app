@@ -1,0 +1,192 @@
+package topic_test
+
+import (
+	"reflect"
+	"strconv"
+	"testing"
+	"time"
+
+	"ofertas/internal/api/apitest"
+	"ofertas/internal/api/httpx"
+)
+
+// now is the frozen clock of the tests.
+var now = time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
+
+// topicBody is a topic as the API returns it.
+type topicBody struct {
+	ID            int64    `json:"id"`
+	Name          string   `json:"name"`
+	Path          string   `json:"path"`
+	MaxPriceCents *int64   `json:"max_price_cents"`
+	Urgent        bool     `json:"urgent"`
+	Paused        bool     `json:"paused"`
+	All           []string `json:"all"`
+	Any           []string `json:"any"`
+	None          []string `json:"none"`
+}
+
+// errorBody is the error format of every API failure.
+type errorBody struct {
+	Error struct {
+		Code    string            `json:"code"`
+		Message string            `json:"message"`
+		Fields  map[string]string `json:"fields"`
+	} `json:"error"`
+}
+
+func newApp(t *testing.T) (*apitest.App, *apitest.Client) {
+	t.Helper()
+	app := apitest.New(t)
+	app.SetNow(func() time.Time { return now })
+	return app, app.Register("Ana", "ana@example.com")
+}
+
+// price returns a pointer to n.
+func price(n int64) *int64 { return &n }
+
+func TestCreateListUpdateDelete(t *testing.T) {
+	app, ana := newApp(t)
+	stream := apitest.OpenStream(t, ana)
+
+	var created topicBody
+	ana.Do("POST", "/api/topics", map[string]any{
+		"name": "  TV LG C6 ", "path": "Eletrônicos › TVs", "max_price_cents": 600000, "urgent": true,
+		"all": []string{"oled", " c6 ", "OLED", ""}, "any": []string{"55", "65"}, "none": []string{"nanocell"},
+	}, 201, &created)
+	if created.ID == 0 || created.Name != "TV LG C6" || created.Path != "Eletrônicos › TVs" || created.MaxPriceCents == nil ||
+		*created.MaxPriceCents != 600000 || !created.Urgent || created.Paused {
+		t.Fatalf("created = %+v", created)
+	}
+	if want := []string{"c6", "oled"}; !reflect.DeepEqual(created.All, want) {
+		t.Errorf("all = %v, want %v (trimmed, deduplicated, sorted)", created.All, want)
+	}
+	select {
+	case <-stream:
+	case <-time.After(2 * time.Second):
+		t.Fatal("creating did not tell the open tabs")
+	}
+
+	var list struct {
+		Topics []topicBody `json:"topics"`
+	}
+	ana.Do("GET", "/api/topics", nil, 200, &list)
+	if len(list.Topics) != 1 || !reflect.DeepEqual(list.Topics[0], created) {
+		t.Fatalf("list = %+v", list.Topics)
+	}
+
+	var updated topicBody
+	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{
+		"name": "TV LG", "paused": true, "any": []string{"c6"},
+	}, 200, &updated)
+	if updated.Name != "TV LG" || !updated.Paused || updated.Urgent || updated.MaxPriceCents != nil ||
+		len(updated.All) != 0 || !reflect.DeepEqual(updated.Any, []string{"c6"}) || len(updated.None) != 0 {
+		t.Fatalf("updated = %+v (the update replaces every field)", updated)
+	}
+
+	ana.Do("DELETE", "/api/topics/"+itoa(created.ID), nil, 204, nil)
+	ana.Do("GET", "/api/topics", nil, 200, &list)
+	if len(list.Topics) != 0 {
+		t.Fatalf("after delete: %+v", list.Topics)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM topic_terms`); n != 0 {
+		t.Fatalf("%d terms left after the delete", n)
+	}
+}
+
+func TestEmptyListIsAnEmptyArray(t *testing.T) {
+	_, ana := newApp(t)
+	var raw map[string]any
+	ana.Do("GET", "/api/topics", nil, 200, &raw)
+	if list, ok := raw["topics"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("topics = %#v, want []", raw["topics"])
+	}
+}
+
+func TestValidation(t *testing.T) {
+	long := make([]byte, 81)
+	for i := range long {
+		long[i] = 'a'
+	}
+	tests := []struct {
+		name  string
+		body  map[string]any
+		field string
+		want  string
+	}{
+		{"no name", map[string]any{"name": " ", "all": []string{"tv"}}, "name", "Dê um nome ao tópico."},
+		{"long name", map[string]any{"name": string(long), "all": []string{"tv"}}, "name", "Use até 80 caracteres no nome."},
+		{"zero price", map[string]any{"name": "TV", "max_price_cents": 0, "all": []string{"tv"}}, "max_price_cents", "Use um preço maior que zero."},
+		{"negative price", map[string]any{"name": "TV", "max_price_cents": -5, "all": []string{"tv"}}, "max_price_cents", "Use um preço maior que zero."},
+		{"no terms", map[string]any{"name": "TV", "none": []string{"x"}}, "all", "Informe ao menos um termo em “Deve conter”."},
+		{"long term", map[string]any{"name": "TV", "all": []string{string(long)}}, "all", "Use até 60 caracteres em cada termo."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ana := newApp(t)
+			var out errorBody
+			if got := ana.DoRaw("POST", "/api/topics", tt.body, &out); got != 400 {
+				t.Fatalf("status %d, want 400", got)
+			}
+			if out.Error.Code != "validation" || out.Error.Fields[tt.field] != tt.want {
+				t.Fatalf("error = %+v, want %s: %q", out.Error, tt.field, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnknownFieldAndMissingTopic(t *testing.T) {
+	_, ana := newApp(t)
+	if got := ana.Status("POST", "/api/topics", map[string]any{"name": "TV", "all": []string{"tv"}, "color": "red"}); got != 400 {
+		t.Errorf("unknown field: status %d, want 400", got)
+	}
+	if got := ana.Status("PUT", "/api/topics/999", map[string]any{"name": "TV", "all": []string{"tv"}}); got != 404 {
+		t.Errorf("update missing: status %d, want 404", got)
+	}
+	if got := ana.Status("DELETE", "/api/topics/999", nil); got != 404 {
+		t.Errorf("delete missing: status %d, want 404", got)
+	}
+	if got := ana.Status("DELETE", "/api/topics/abc", nil); got != 404 {
+		t.Errorf("delete bad id: status %d, want 404", got)
+	}
+}
+
+func TestNeedsLogin(t *testing.T) {
+	app := apitest.New(t)
+	anon := app.Anon()
+	for _, r := range [][2]string{{"GET", "/api/topics"}, {"POST", "/api/topics"}, {"PUT", "/api/topics/1"}, {"DELETE", "/api/topics/1"}} {
+		if got := anon.Status(r[0], r[1], nil); got != 401 {
+			t.Errorf("%s %s: status %d, want 401", r[0], r[1], got)
+		}
+	}
+}
+
+func TestSaveRematchesRecentDeals(t *testing.T) {
+	app, ana := newApp(t)
+	at := func(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
+		(1, 'a', 'TV LG OLED C6 55', 'Amazon', 'https://a.example/1', 500000, ?),
+		(2, 'b', 'TV LG OLED C6 65', 'Amazon', 'https://a.example/2', 900000, ?),
+		(3, 'c', 'TV LG OLED C6 77', 'Amazon', 'https://a.example/3', 400000, ?)`,
+		at(time.Hour), at(time.Hour), at(30*24*time.Hour))
+
+	var created topicBody
+	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}, 201, &created)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE topic_id = `+itoa(created.ID)+` AND verdict = 'yes'`); n != 1 {
+		t.Fatalf("%d yes matches after create, want 1 (deal 1 only: deal 2 is over the price, deal 3 is too old)", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE notified_at IS NOT NULL`); n != 1 {
+		t.Errorf("a rematched yes must be marked notified so it goes to the digest, not to a push; got %d", n)
+	}
+	if got := len(app.Pushes().All()); got != 0 {
+		t.Errorf("%d pushes after a rematch, want 0", got)
+	}
+
+	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{"name": "TV", "max_price_cents": 1000000, "all": []string{"oled", "c6"}}, 200, nil)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'yes'`); n != 2 {
+		t.Fatalf("%d yes matches after raising the ceiling, want 2", n)
+	}
+}
+
+// itoa formats n for a URL.
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

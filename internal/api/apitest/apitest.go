@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -27,20 +29,79 @@ import (
 	"ofertas/internal/config"
 	"ofertas/internal/db"
 	"ofertas/internal/events"
+	"ofertas/internal/notify"
+	"ofertas/internal/radar"
 	"ofertas/internal/testutil"
 )
 
 // Invite is the invite code every test app is configured with.
 const Invite = "test-invite-code"
 
+// InternalToken is the token of the internal listener every test app is configured with.
+const InternalToken = "test-internal-token-0123456789abcdef"
+
+// ntfyTopic is the ntfy topic every test app is configured with, long enough to pass for a real one.
+const ntfyTopic = "test-ntfy-topic-0123456789abcdef0123"
+
 // init lowers the bcrypt cost so sign-ups in tests are fast.
 func init() { auth.BcryptCost = bcrypt.MinCost }
 
 // App is a running server on httptest with its own database.
 type App struct {
-	t   *testing.T
-	srv *httptest.Server
-	s   *api.Server
+	t        *testing.T
+	srv      *httptest.Server
+	internal *httptest.Server
+	s        *api.Server
+	pushes   *Pushes
+	channels *channels
+}
+
+// Pushes is the ntfy stand-in of a test app: it records every push, or fails when told to.
+type Pushes struct {
+	mu   sync.Mutex
+	list []notify.Push
+	err  error
+}
+
+// Send records p, or returns the error set with Fail.
+func (p *Pushes) Send(_ context.Context, push notify.Push) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
+	p.list = append(p.list, push)
+	return nil
+}
+
+// All returns the pushes recorded so far.
+func (p *Pushes) All() []notify.Push {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]notify.Push(nil), p.list...)
+}
+
+// Fail makes every later push fail with err; nil makes them work again.
+func (p *Pushes) Fail(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.err = err
+}
+
+// channels is the set of Telegram handles the fake channel check accepts.
+type channels struct {
+	mu    sync.Mutex
+	known map[string]bool
+}
+
+// check accepts only the handles added with AddChannel, so no test reaches t.me.
+func (c *channels) check(_ context.Context, handle string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.known[handle] {
+		return errors.New("no public preview")
+	}
+	return nil
 }
 
 // New starts an App with the default configuration.
@@ -54,17 +115,70 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 		t.Fatal(err)
 	}
 	loc, _ := time.LoadLocation("America/Sao_Paulo")
-	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3, InviteCode: Invite}
+	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3, InviteCode: Invite,
+		InternalToken: InternalToken, NtfyTopic: ntfyTopic, ReviewDailyCap: 60}
 	if tweak != nil {
 		tweak(&cfg)
 	}
 	bus := events.New()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	s := api.New(d, cfg, bus, log)
+	a := &App{t: t, pushes: &Pushes{}, channels: &channels{known: map[string]bool{}}}
+	r := &radar.Radar{DB: d, Cfg: cfg, Log: log, Now: func() time.Time { return a.s.Now() }}
+	if cfg.NtfyTopic != "" { // like main: no topic, no pushes
+		r.Ntfy = a.pushes
+	}
+	a.s = api.New(d, cfg, bus, log, api.WithRadar(r), api.WithChannelCheck(a.channels.check))
 	spa := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>spa</title>")}}
-	srv := httptest.NewServer(s.Routes(spa))
-	t.Cleanup(func() { srv.Close(); d.Close() }) //nolint:errcheck,gosec // moved unchanged, see docs/security.md
-	return &App{t: t, srv: srv, s: s}
+	a.srv = httptest.NewServer(a.s.Routes(spa))
+	a.internal = httptest.NewServer(a.s.InternalRoutes())
+	t.Cleanup(func() { a.srv.Close(); a.internal.Close(); d.Close() }) //nolint:errcheck,gosec // moved unchanged, see docs/security.md
+	return a
+}
+
+// Pushes returns the recorder that stands in for ntfy.
+func (a *App) Pushes() *Pushes { return a.pushes }
+
+// AddChannel makes the fake channel check accept the Telegram handle.
+func (a *App) AddChannel(handle string) {
+	a.channels.mu.Lock()
+	defer a.channels.mu.Unlock()
+	a.channels.known[handle] = true
+}
+
+// Exec runs a statement on the app's database, for the rows a test needs to start from.
+func (a *App) Exec(query string, args ...any) {
+	a.t.Helper()
+	if _, err := a.s.DB.Exec(query, args...); err != nil {
+		a.t.Fatalf("exec %q: %v", query, err)
+	}
+}
+
+// Internal makes a request to the internal listener with the bearer token ("" sends no Authorization header) and
+// returns the status; out (if not nil) receives the JSON body.
+func (a *App) Internal(token, method, path string, body any, out any) int {
+	a.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, a.internal.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer res.Body.Close() //nolint:errcheck,gosec // test helper
+	raw, _ := io.ReadAll(res.Body)
+	if out != nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, out)
+	}
+	return res.StatusCode
 }
 
 // Client is an HTTP client with its own cookie jar, signed in as one user.
