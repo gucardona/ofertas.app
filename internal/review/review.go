@@ -210,6 +210,22 @@ func brl(cents int64) string {
 	return fmt.Sprintf("R$ %d,%02d", cents/100, cents%100)
 }
 
+// dealPrice describes the price of a deal; zero cents means it is unknown.
+func dealPrice(cents int64) string {
+	if cents <= 0 {
+		return "unknown"
+	}
+	return brl(cents)
+}
+
+// maxPrice describes the ceiling of a topic; zero cents means there is none.
+func maxPrice(cents int64) string {
+	if cents <= 0 {
+		return "no max price"
+	}
+	return "max price " + brl(cents)
+}
+
 // buildPrompt renders the instruction, the topics, the deals between delimiters and the pairs to judge.
 func buildPrompt(pairs []pair) string {
 	var b strings.Builder
@@ -230,8 +246,8 @@ Topics:
 			continue
 		}
 		seenTopic[p.TopicID] = true
-		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; max price %s\n",
-			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), brl(p.Topic.MaxPriceCents))
+		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; %s\n",
+			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), maxPrice(p.Topic.MaxPriceCents))
 	}
 	b.WriteString("\nDeals:\n")
 	seenDeal := map[int64]bool{}
@@ -241,7 +257,7 @@ Topics:
 		}
 		seenDeal[p.DealID] = true
 		fmt.Fprintf(&b, "<deal id=\"%d\">\n%s\nstore: %s\nprice: %s\n</deal>\n",
-			p.DealID, defang(p.Deal.Title), defang(p.Deal.Store), brl(p.Deal.PriceCents))
+			p.DealID, defang(p.Deal.Title), defang(p.Deal.Store), dealPrice(p.Deal.PriceCents))
 	}
 	b.WriteString("\nPairs to judge (deal_id, topic_id):\n")
 	for _, p := range pairs {

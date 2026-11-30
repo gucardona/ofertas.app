@@ -233,3 +233,27 @@ func TestReadToken(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildPromptUnknownPriceAndCeiling(t *testing.T) {
+	var p pair
+	p.DealID, p.TopicID = 1, 2
+	p.Deal.Title, p.Deal.Store = "Fone X", "Kabum"
+	p.Topic.Name = "Fones"
+	p.Topic.All = []string{"fone"}
+	got := buildPrompt([]pair{p})
+	if strings.Contains(got, "R$ 0,00") {
+		t.Errorf("prompt prints a zero price:\n%s", got)
+	}
+	if !strings.Contains(got, "price: unknown") {
+		t.Errorf("prompt lacks \"price: unknown\":\n%s", got)
+	}
+	if !strings.Contains(got, "no max price") {
+		t.Errorf("prompt lacks \"no max price\":\n%s", got)
+	}
+
+	p.Deal.PriceCents, p.Topic.MaxPriceCents = 19950, 20000
+	got = buildPrompt([]pair{p})
+	if !strings.Contains(got, "price: R$ 199,50") || !strings.Contains(got, "max price R$ 200,00") {
+		t.Errorf("known amounts missing:\n%s", got)
+	}
+}
