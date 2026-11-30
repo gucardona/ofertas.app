@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmButton } from "./ConfirmButton";
@@ -45,9 +45,10 @@ describe("ConfirmButton", () => {
   });
 
   it("Esc cancels", async () => {
-    setup();
-    fireEvent.click(screen.getByRole("button", { name: "Nova conversa" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Confirmar: apagar conversa" }), { key: "Escape" });
+    const { onConfirm, user } = setup();
+    await user.click(screen.getByRole("button", { name: "Nova conversa" }));
+    await user.keyboard("{Escape}"); // the question has the focus
     expect(screen.getByRole("button", { name: "Nova conversa" })).toBeTruthy();
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

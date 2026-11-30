@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Sheet } from "./Sheet";
 
@@ -21,15 +22,17 @@ describe("Sheet", () => {
   it("reports closing when the browser closes it (Esc)", () => {
     const onClose = vi.fn();
     const { container } = render(<Sheet open onClose={onClose} label="x"><p>conteúdo</p></Sheet>);
-    fireEvent(dialog(container), new Event("close"));
+    // jsdom does not turn Esc into the dialog's close event, so the browser's own event is dispatched
+    act(() => { dialog(container).dispatchEvent(new Event("close")); });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("does not close on a click outside it (the backdrop) or inside: only its own close button, or Esc, closes it", () => {
+  it("does not close on a click outside it (the backdrop) or inside: only its own close button, or Esc, closes it", async () => {
+    const user = userEvent.setup();
     const onClose = vi.fn();
     const { container } = render(<Sheet open onClose={onClose} label="x"><p>conteúdo</p></Sheet>);
-    fireEvent.click(screen.getByText("conteúdo"));
-    fireEvent.click(dialog(container)); // a click on the backdrop lands on the dialog element itself
+    await user.click(screen.getByText("conteúdo"));
+    await user.click(dialog(container)); // a click on the backdrop lands on the dialog element itself
     expect(onClose).not.toHaveBeenCalled();
   });
 

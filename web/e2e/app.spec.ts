@@ -8,6 +8,15 @@ const password = "senha-de-teste-123";
 const fakeIP = () => ({ "X-Forwarded-For": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` });
 test.beforeEach(async ({ context }) => context.setExtraHTTPHeaders(fakeIP()));
 
+// Topics belong to the whole household, not to a user, and the other tests expect none: whatever a test (or its failed attempt) left
+// behind is deleted through the API after each test, so a retry starts clean and one failure cannot cascade into the next tests.
+test.afterEach(async ({ page }) => {
+  const list = await page.request.get("/api/topics");
+  if (!list.ok()) return; // not signed in (the test signed out, or failed before sign-up): nothing of ours to delete
+  const { topics } = (await list.json()) as { topics: { id: number }[] };
+  for (const t of topics) await page.request.delete(`/api/topics/${t.id}`);
+});
+
 const inviteCode = "e2e-invite-code"; // same value as OFERTAS_INVITE_CODE in playwright.config.ts
 
 async function signUp(page: Page, name: string, email = unique(name), code = inviteCode) {
@@ -102,7 +111,7 @@ test("invite code: a wrong code is refused, the right one creates the account", 
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
 });
 
-// Topics belong to the whole household, not to a user, so this test deletes what it creates: the other tests expect none.
+// The delete flow is part of what this test checks; the afterEach above removes the topic if the test fails before reaching it.
 test("a new topic created through the sheet is listed, and Ofertas says nothing matched yet", async ({ page }) => {
   await signUpAndEnter(page, "Eva");
   const topicName = "Teclado mecânico";
