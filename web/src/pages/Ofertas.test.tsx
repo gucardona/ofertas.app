@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Deal, Source, Topic } from "../api/types";
 import { appCtx, bodyOf, mockFetch, renderApp } from "../test/fixtures";
 import { Ofertas } from "./Ofertas";
@@ -26,9 +26,16 @@ function api({ topics = [gpu, ssd], deals = [], review = [], reviewCount = revie
     return {};
   });
 }
+const metaParts = (link: HTMLElement) => [...link.querySelectorAll(".meta-part")].map((p) => p.textContent);
+const dealLinks = () => screen.queryAllByRole("link").filter((l) => l.getAttribute("aria-label") !== "Ajustes"); // the avatar is a link too
 const dealCalls = (fetch: ReturnType<typeof mockFetch>) => fetch.mock.calls.map((c) => c[0] as string).filter((u) => u.startsWith("/api/deals"));
 
-beforeEach(() => vi.useRealTimers());
+// "há N min" is computed from the clock: freeze it (only Date, so userEvent and waitFor keep their timers)
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-30T12:00:00Z"));
+});
+afterEach(() => vi.useRealTimers());
 
 describe("Ofertas", () => {
   it("shows a deal with its title, where and when it came from, topic and prices", async () => {
@@ -37,7 +44,7 @@ describe("Ofertas", () => {
     const link = await screen.findByRole("link", { name: /Placa de vídeo RTX 4070 Super 12GB/ });
     expect(link.getAttribute("href")).toBe("https://example.com/rtx");
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.textContent).toContain("Kabum · VRL · há 12 min · Placa de vídeo");
+    expect(metaParts(link)).toEqual(["Kabum", "VRL", "há 12 min", "Placa de vídeo"]);
     expect(screen.getByText("R$ 4.599,00")).toBeTruthy();
     expect(screen.getByText("R$ 5.299,00").tagName).toBe("S"); // the old price, struck through
   });
@@ -48,11 +55,50 @@ describe("Ofertas", () => {
     expect((await screen.findByRole("link", { name: /Placa de vídeo RTX/ })).textContent).toContain("3 fontes");
   });
 
-  it("does not show a price when it is unknown", async () => {
+  it("says Sem preço, inside the deal link, when the price is unknown", async () => {
     api({ deals: [deal({ price_cents: 0, old_price_cents: 0 })] });
     renderApp(<Ofertas />);
-    await screen.findByRole("link", { name: /Placa de vídeo RTX/ });
+    const link = await screen.findByRole("link", { name: /Placa de vídeo RTX/ });
+    expect(within(link).getByText("Sem preço")).toBeTruthy();
     expect(screen.queryByText(/R\$/)).toBeNull();
+  });
+
+  it("the whole row content is one link: title, meta and price, with the hide button and the coupon outside it", async () => {
+    api({ deals: [deal({ coupon: "VERAO10" })] });
+    renderApp(<Ofertas />);
+    const link = await screen.findByRole("link", { name: /Placa de vídeo RTX/ });
+    expect(dealLinks()).toHaveLength(1);
+    expect(link.textContent).toContain("R$ 4.599,00");
+    expect(link.textContent).toContain("há 12 min");
+    expect(within(link).queryByRole("button")).toBeNull();
+    expect(link.contains(screen.getByRole("button", { name: "Não é do meu interesse" }))).toBe(false);
+    expect(link.contains(screen.getByRole("button", { name: "Cupom VERAO10" }))).toBe(false);
+  });
+
+  it("never links an address that is not http(s)", async () => {
+    api({ deals: [deal({ url: "javascript:alert(1)" })] });
+    renderApp(<Ofertas />);
+    await screen.findByText("Placa de vídeo RTX 4070 Super 12GB");
+    expect(dealLinks()).toHaveLength(0);
+  });
+
+  it("leaves the topic out of the meta when the list is already filtered to one topic", async () => {
+    const user = userEvent.setup();
+    api({ deals: [deal()] });
+    renderApp(<Ofertas />, appCtx(), "/?t=7");
+    const link = await screen.findByRole("link", { name: /Placa de vídeo RTX/ });
+    expect(metaParts(link)).toEqual(["Kabum", "VRL", "há 12 min"]);
+    await user.click(screen.getByRole("button", { name: "Todos" }));
+    expect(metaParts(await screen.findByRole("link", { name: /Placa de vídeo RTX/ }))).toContain("Placa de vídeo");
+  });
+
+  it("a row under review says Em análise in its meta, as text", async () => {
+    const user = userEvent.setup();
+    api({ deals: [deal()], review: [deal({ id: 2, title: "Mouse gamer talvez" })], reviewCount: 1 });
+    renderApp(<Ofertas />);
+    expect(metaParts(await screen.findByRole("link", { name: /Placa de vídeo RTX/ }))).not.toContain("Em análise");
+    await user.click(screen.getByRole("button", { name: "Em análise (1)" }));
+    expect(metaParts(await screen.findByRole("link", { name: /Mouse gamer talvez/ }))[0]).toBe("Em análise");
   });
 
   it("a coupon chip copies the code", async () => {
@@ -66,7 +112,7 @@ describe("Ofertas", () => {
     expect(toast).toHaveBeenCalledWith("Cupom copiado");
   });
 
-  it("hiding a deal sends the match, then offers to undo it or adjust the topic", async () => {
+  it("hiding a deal sends the match, then offers Desfazer or Ajustar", async () => {
     const user = userEvent.setup();
     const fetch = api({ deals: [deal()] });
     const { toast } = renderApp(<Ofertas />);
@@ -78,14 +124,14 @@ describe("Ofertas", () => {
     const [message, opts] = toast.mock.calls[0];
     expect(message).toBe("Oferta escondida");
     expect(opts.action.label).toBe("Desfazer");
-    expect(opts.more.label).toBe("Ajustar tópico");
+    expect(opts.more.label).toBe("Ajustar");
     opts.action.run();
     await waitFor(() => expect(fetch.mock.calls.some((c) => c[0] === "/api/matches/unhide")).toBe(true));
     const unhide = fetch.mock.calls.findIndex((c) => c[0] === "/api/matches/unhide");
     expect(bodyOf(fetch, unhide)).toEqual({ deal_id: 1, topic_id: 7 });
   });
 
-  it("Ajustar tópico opens that topic's sheet", async () => {
+  it("Ajustar opens that topic's sheet", async () => {
     const user = userEvent.setup();
     api({ deals: [deal()] });
     const { toast } = renderApp(<Ofertas />);

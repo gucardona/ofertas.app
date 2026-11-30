@@ -45,9 +45,9 @@ describe("toast", () => {
   it("a second button runs its own action and closes the toast", () => {
     const undo = vi.fn();
     const adjust = vi.fn();
-    render(<ToastProvider><Trigger message="Oferta escondida" opts={{ action: { label: "Desfazer", run: undo }, more: { label: "Ajustar tópico", run: adjust } }} /></ToastProvider>);
+    render(<ToastProvider><Trigger message="Oferta escondida" opts={{ action: { label: "Desfazer", run: undo }, more: { label: "Ajustar", run: adjust } }} /></ToastProvider>);
     fire("Oferta escondida");
-    fireEvent.click(screen.getByRole("button", { name: "Ajustar tópico" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ajustar" }));
     expect(adjust).toHaveBeenCalledTimes(1);
     expect(undo).not.toHaveBeenCalled();
     expect(screen.queryByText("Oferta escondida")).toBeNull();

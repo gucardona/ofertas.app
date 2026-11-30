@@ -34,7 +34,7 @@ export function Ofertas() {
     if (!(await run(() => api.post("/matches/hide", body)))) return;
     toast("Oferta escondida", {
       action: undo(() => api.post("/matches/unhide", body)),
-      more: { label: "Ajustar tópico", run: () => setEditing(topics.data?.find((t) => t.id === d.topic.id) ?? null) },
+      more: { label: "Ajustar", run: () => setEditing(topics.data?.find((t) => t.id === d.topic.id) ?? null) },
     });
   }
 
@@ -84,7 +84,7 @@ export function Ofertas() {
             </p>
           </div>
         ) : (
-          <ul className="deals list-group">{list.map((d) => <DealRow key={`${d.id}-${d.topic.id}`} deal={d} onHide={(x) => void hide(x)} />)}</ul>
+          <ul className="deals list-group">{list.map((d) => <DealRow key={`${d.id}-${d.topic.id}`} deal={d} review={status === "review"} showTopic={topicId === 0} onHide={(x) => void hide(x)} />)}</ul>
         )}
       </>
     );
@@ -94,7 +94,7 @@ export function Ofertas() {
     <>
       <PageBar />
       <h1 className="page-title">Ofertas</h1>
-      {body}
+      <div className="list-col">{body}</div>
       <TopicSheet topic={editing} onClose={() => setEditing(null)} />
     </>
   );

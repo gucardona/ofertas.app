@@ -51,3 +51,25 @@ describe("money that leaves is red", () => {
     expect(css).toMatch(/\.flows \.out::before\s*\{[^}]*background:\s*var\(--over\)/);
   });
 });
+
+describe("Ofertas rows", () => {
+  it("each part of the meta line is nowrap, so a line breaks between parts and never inside 'há 1 h'", () => {
+    expect(css).toMatch(/\.meta-part\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.meta-part:not\(:last-child\)::after\s*\{[^}]*content:\s*" ·"/);
+  });
+
+  it("the deal link shows a rounded accent ring when focused with the keyboard", () => {
+    expect(css).toMatch(/\.deal-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)[^}]*outline-offset:\s*4px/);
+  });
+
+  it("the coupon chip and the hide button are at least 44px tall, and the hide button shows hover and focus", () => {
+    expect(css).toMatch(/\.chip\.coupon\s*\{[^}]*min-height:\s*44px/);
+    expect(css).toMatch(/\.deal\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 44px/);
+    expect(css).toMatch(/\.deal-hide:hover\s*\{[^}]*background/);
+    expect(css).toMatch(/\.deal-hide:focus-visible\s*\{[^}]*outline:/);
+  });
+
+  it("the list is capped on a desktop", () => {
+    expect(css).toMatch(/\.list-col\s*\{[^}]*max-width:\s*760px/);
+  });
+});
