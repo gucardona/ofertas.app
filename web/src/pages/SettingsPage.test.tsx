@@ -1,0 +1,235 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { beforeEach, describe, expect, it } from "vitest";
+import { Ctx } from "../app/context";
+import type { Settings as SettingsData } from "../api/types";
+import { appCtx, bodyOf, mockFetch as rawMockFetch } from "../test/fixtures";
+import { ToastProvider } from "../ui/Toast";
+import { Settings } from "./Settings";
+
+const settings: SettingsData = { digest_enabled: true, digest_hour: 20, review_calls_today: 12, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
+
+/** Answers GET /api/settings with `settings` (or `over` of it), and everything else with `reply`. */
+function mockFetch(reply: Parameters<typeof rawMockFetch>[0] = {}, over: Partial<SettingsData> = {}) {
+  return rawMockFetch((url, init) => (url === "/api/settings" && init.method === "GET" ? { body: { ...settings, ...over } } : typeof reply === "function" ? reply(url, init) : reply));
+}
+
+function renderSettings() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={["/ajustes"]}>
+        <Routes>
+          <Route path="/ajustes" element={<ToastProvider><Ctx.Provider value={appCtx()}><Settings /></Ctx.Provider></ToastProvider>} />
+          <Route path="/login" element={<p>tela de login</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
+});
+
+describe("Settings", () => {
+  it("has a single h1 and shows who you are", () => {
+    mockFetch();
+    renderSettings();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Ajustes"]);
+    expect(screen.getByText("ana@example.com")).toBeTruthy();
+  });
+
+  it("renames you, only once the name changed", async () => {
+    const fetch = mockFetch((_u, init) => ({ body: init.method === "PATCH" ? { id: 1, name: "Aninha", email: "ana@example.com" } : {} }));
+    const user = renderSettings();
+    const input = screen.getByLabelText("Seu nome") as HTMLInputElement;
+    expect(input.value).toBe("Ana Souza");
+    expect(screen.queryByRole("button", { name: "Salvar nome" })).toBeNull();
+    await user.clear(input);
+    await user.type(input, "Aninha");
+    await user.click(screen.getByRole("button", { name: "Salvar nome" }));
+    await waitFor(() => expect(fetch.mock.calls.some((c) => c[1]?.method === "PATCH")).toBe(true));
+    const call = fetch.mock.calls.find((c) => c[1]?.method === "PATCH")!;
+    expect(call[0]).toBe("/api/me");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ name: "Aninha" });
+  });
+
+  it("shows the error of the API when the name is refused", async () => {
+    mockFetch((_u, init) => (init.method === "PATCH" ? { status: 400, body: { error: { code: "validation", message: "Dados inválidos", fields: { name: "obrigatório" } } } } : { body: {} }));
+    const user = renderSettings();
+    await user.clear(screen.getByLabelText("Seu nome"));
+    await user.type(screen.getByLabelText("Seu nome"), " ");
+    await user.click(screen.getByRole("button", { name: "Salvar nome" }));
+    expect(await screen.findByText("obrigatório")).toBeTruthy();
+  });
+
+  it("changes the password from a sheet and confirms it", async () => {
+    mockFetch({ status: 204 });
+    const user = renderSettings();
+    await user.click(screen.getByRole("button", { name: /Alterar senha/ }));
+    await user.type(screen.getByLabelText("Senha atual"), "provisoria-123");
+    await user.type(screen.getByLabelText("Nova senha"), "minha-senha-nova");
+    await user.type(screen.getByLabelText("Repetir a nova senha"), "minha-senha-nova");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Alterar senha" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("status").textContent).toContain("Senha alterada"); // the toast of the page, once the sheet is closed
+  });
+
+  it("the chosen theme applies immediately and is remembered", async () => {
+    mockFetch();
+    const user = renderSettings();
+    await user.click(screen.getByRole("button", { name: "Escuro" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("theme")).toBe("dark");
+    expect(screen.getByRole("button", { name: "Escuro" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Automático" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(localStorage.getItem("theme")).toBeNull();
+  });
+
+  it("signing out ends the session and returns to the login", async () => {
+    const fetch = mockFetch({ status: 204 });
+    const user = renderSettings();
+    await user.click(screen.getByRole("button", { name: "Sair" }));
+    expect(await screen.findByText("tela de login")).toBeTruthy();
+    const logout = fetch.mock.calls.find((c) => c[0] === "/api/auth/logout")!; // the settings are fetched too, so it is not the first call
+    expect(logout[1]!.method).toBe("POST");
+  });
+
+  it("signing out works even if the call fails (offline)", async () => {
+    const fetch = mockFetch();
+    fetch.mockRejectedValue(new Error("offline"));
+    const user = renderSettings();
+    await user.click(screen.getByRole("button", { name: "Sair" }));
+    await waitFor(() => expect(screen.getByText("tela de login")).toBeTruthy());
+  });
+});
+
+describe("Settings, avisos", () => {
+  it("shows how many Claude calls were used today", async () => {
+    mockFetch();
+    renderSettings();
+    expect(await screen.findByText("Claude hoje: 12 de 60 consultas")).toBeTruthy();
+  });
+
+  it("the test notification is sent and its result told in a toast", async () => {
+    const fetch = mockFetch({ body: { ok: true } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Notificação de teste enviada"));
+    const call = fetch.mock.calls.find((c) => c[0] === "/api/settings/ntfy-test")!;
+    expect(call[1]?.method).toBe("POST");
+  });
+
+  it("tells the server's reason when the test notification fails", async () => {
+    mockFetch({ status: 409, body: { error: { code: "conflict", message: "As notificações não estão configuradas.", fields: {} } } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("As notificações não estão configuradas."));
+  });
+
+  it("while the test notification is out the row is disabled and shows it, so a second tap sends no second push", async () => {
+    let release: () => void = () => {};
+    const fetch = mockFetch((url) => (url === "/api/settings/ntfy-test" ? { status: 204 } : {}));
+    const real = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, init) => (url === "/api/settings/ntfy-test" ? new Promise<Response>((r) => { release = () => void real(url, init).then(r); }) : real(url, init)));
+    const user = renderSettings();
+    const row = await screen.findByRole("button", { name: "Enviar notificação de teste" });
+    await user.click(row);
+    await waitFor(() => expect((screen.getByRole("button", { name: /Enviar notificação de teste/ }) as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByRole("button", { name: /Enviando…/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Enviar notificação de teste/ }));
+    release();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Enviar notificação de teste" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(1);
+  });
+
+  it("a failed test notification offers Tentar de novo, which sends it again", async () => {
+    let failing = true;
+    const fetch = mockFetch((url) => (url === "/api/settings/ntfy-test" && failing ? { status: 502, body: { error: { code: "bad_gateway", message: "Não foi possível enviar.", fields: {} } } } : { status: 204 }));
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+    failing = false;
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Notificação de teste enviada"));
+    expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(2);
+  });
+
+  it("the hour is a text field with a numeric keyboard, not a number input with spinners", async () => {
+    mockFetch();
+    renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    expect(hour.getAttribute("type")).toBe("text");
+    expect(hour.getAttribute("inputmode")).toBe("numeric");
+  });
+
+  it("leaving the hour untouched, or typing the same one, sends nothing and says nothing", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.click(hour);
+    await user.tab();
+    await user.clear(hour);
+    await user.type(hour, "20");
+    await user.tab();
+    expect(fetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("saving a changed hour says Horário salvo", async () => {
+    mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.clear(hour);
+    await user.type(hour, "7");
+    await user.tab();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Horário salvo"));
+  });
+
+  it("turning the digest off sends only that field", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const toggle = await screen.findByRole("switch", { name: "Resumo diário por e-mail" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(fetch.mock.calls[put][0]).toBe("/api/settings");
+    expect(bodyOf(fetch, put)).toEqual({ digest_enabled: false });
+  });
+
+  it("changing the hour sends it when the field is left", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = (await screen.findByLabelText("Hora do resumo")) as HTMLInputElement;
+    expect(hour.value).toBe("20");
+    await user.clear(hour);
+    await user.type(hour, "7");
+    await user.tab();
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(bodyOf(fetch, put)).toEqual({ digest_hour: 7 });
+  });
+
+  it("an hour out of range is not sent", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.clear(hour);
+    await user.type(hour, "25");
+    await user.tab();
+    expect(screen.getByText("Escolha uma hora entre 0 e 23.")).toBeTruthy();
+    expect(fetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
+  });
+
+  it("without e-mail configured on the server the digest cannot be switched on", async () => {
+    mockFetch({}, { digest_configured: false, digest_enabled: false });
+    renderSettings();
+    const toggle = await screen.findByRole("switch", { name: "Resumo diário por e-mail" });
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("E-mail não configurado no servidor")).toBeTruthy();
+  });
+});

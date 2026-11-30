@@ -1,0 +1,35 @@
+[Unit]
+Description=ofertas.app Claude review (one pass)
+After=network-online.target ofertas@production.service
+
+[Service]
+Type=oneshot
+# A dedicated user that holds only the Claude Code login, never Gustavo's own account: the binary below is
+# written by the deploy user, so whoever can deploy can run code as this user.
+User=ofertas-review
+# read by systemd as root: OFERTAS_INTERNAL_TOKEN and OFERTAS_INTERNAL_URL (root, chmod 600)
+EnvironmentFile=/etc/ofertas/review.env
+Environment=HOME=/var/lib/ofertas-review
+Environment=PATH=/var/lib/ofertas-review/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/ofertas/production/current/ofertas review
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ofertas-review
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

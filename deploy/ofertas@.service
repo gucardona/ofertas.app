@@ -1,0 +1,34 @@
+[Unit]
+Description=ofertas.app (%i)
+After=network-online.target
+
+[Service]
+User=ofertas
+# read by systemd as root before switching user, so the file can be root-only (chmod 600)
+EnvironmentFile=/etc/ofertas/%i.env
+ExecStart=/opt/ofertas/%i/current/ofertas
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ofertas/%i
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LockPersonality=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+UMask=0077
+RestrictNamespaces=true
+
+[Install]
+WantedBy=multi-user.target

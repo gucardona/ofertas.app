@@ -1,0 +1,214 @@
+package deal_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"ofertas/internal/api/apitest"
+	"ofertas/internal/api/httpx"
+)
+
+// now is the frozen clock of the tests.
+var now = time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
+
+// listResponse is the body of GET /api/deals.
+type listResponse struct {
+	Deals []struct {
+		ID            int64    `json:"id"`
+		Title         string   `json:"title"`
+		Store         string   `json:"store"`
+		URL           string   `json:"url"`
+		PriceCents    int64    `json:"price_cents"`
+		OldPriceCents int64    `json:"old_price_cents"`
+		Coupon        string   `json:"coupon"`
+		FirstSeenAt   string   `json:"first_seen_at"`
+		Sources       []string `json:"sources"`
+		Topic         struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"topic"`
+		Hidden bool `json:"hidden"`
+	} `json:"deals"`
+	ReviewCount int `json:"review_count"`
+}
+
+// seed fills the database with two topics and four deals:
+//
+//	deal 1 (oldest, two sources, coupon) yes for topic 1; deal 2 maybe for topic 1; deal 3 yes for topic 2;
+//	deal 4 (newest) yes for topic 1 but hidden.
+func seed(app *apitest.App) {
+	at := func(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
+	app.Exec(`INSERT INTO topics (id, name) VALUES (1, 'TV LG C6'), (2, 'Geladeira')`)
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, old_price_cents, coupon, first_seen_at) VALUES
+		(1, 'a', 'TV LG C6 55', 'Amazon', 'https://a.example/1', 500000, 700000, 'CUPOM10', ?),
+		(2, 'b', 'TV LG C6 65', 'KaBuM', 'https://a.example/2', NULL, NULL, NULL, ?),
+		(3, 'c', 'Geladeira Frost Free', 'Magalu', 'https://a.example/3', 300000, NULL, NULL, ?),
+		(4, 'd', 'TV LG C6 77', 'Amazon', 'https://a.example/4', 900000, NULL, NULL, ?)`,
+		at(3*time.Hour), at(2*time.Hour), at(time.Hour), at(time.Minute))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) VALUES
+		(1, 2, 'p1', 'https://a.example/1', ?), (1, 1, 'p2', 'https://a.example/1', ?), (2, 1, 'p3', 'https://a.example/2', ?)`,
+		at(time.Hour), at(time.Hour), at(time.Hour))
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, hidden_at) VALUES
+		(1, 1, 'yes', 'rules', NULL), (2, 1, 'maybe', 'rules', NULL), (3, 2, 'yes', 'rules', NULL), (4, 1, 'yes', 'rules', ?)`, at(time.Second))
+}
+
+func newApp(t *testing.T) (*apitest.App, *apitest.Client) {
+	t.Helper()
+	app := apitest.New(t)
+	app.SetNow(func() time.Time { return now })
+	return app, app.Register("Ana", "ana@example.com")
+}
+
+func TestListConfirmedNewestFirst(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	var ids []int64
+	for _, d := range out.Deals {
+		ids = append(ids, d.ID)
+	}
+	if want := []int64{3, 1}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("confirmed ids = %v, want %v (hidden left out, newest first)", ids, want)
+	}
+	if out.ReviewCount != 1 {
+		t.Errorf("review_count = %d, want 1", out.ReviewCount)
+	}
+	d := out.Deals[1]
+	if d.Title != "TV LG C6 55" || d.Store != "Amazon" || d.PriceCents != 500000 || d.OldPriceCents != 700000 ||
+		d.Coupon != "CUPOM10" || d.Topic.ID != 1 || d.Topic.Name != "TV LG C6" || d.Hidden {
+		t.Errorf("deal 1 = %+v", d)
+	}
+	if want := []string{"EscolhaSegura", "VRL Melhores Promoções"}; !reflect.DeepEqual(d.Sources, want) {
+		t.Errorf("sources = %v, want %v", d.Sources, want)
+	}
+	if out.Deals[0].Sources == nil {
+		t.Error("a deal with no posts must list sources as [], not null")
+	}
+}
+
+func TestListFilters(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  []int64
+	}{
+		{"topic", "?topic=2", []int64{3}},
+		{"review", "?status=review", []int64{2}},
+		{"review of another topic", "?status=review&topic=2", nil},
+		{"confirmed explicit", "?status=confirmed&topic=1", []int64{1}},
+		{"with hidden", "?hidden=1", []int64{4, 3, 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, ana := newApp(t)
+			seed(app)
+			var out listResponse
+			ana.Do("GET", "/api/deals"+tt.query, nil, 200, &out)
+			var got []int64
+			for _, d := range out.Deals {
+				got = append(got, d.ID)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("ids = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReviewExcludesPausedTopics(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	app.Exec(`UPDATE topics SET paused = 1 WHERE id = 1`)
+	var out listResponse
+	ana.Do("GET", "/api/deals?status=review", nil, 200, &out)
+	if len(out.Deals) != 0 {
+		t.Errorf("review list has %d deals of a paused topic, want 0", len(out.Deals))
+	}
+	if out.ReviewCount != 0 {
+		t.Errorf("review_count = %d, want 0 while the topic is paused", out.ReviewCount)
+	}
+	app.Exec(`UPDATE topics SET paused = 0 WHERE id = 1`)
+	ana.Do("GET", "/api/deals?status=review", nil, 200, &out)
+	if len(out.Deals) != 1 || out.ReviewCount != 1 {
+		t.Errorf("after resuming: %d deals, review_count %d, want 1 and 1", len(out.Deals), out.ReviewCount)
+	}
+}
+
+func TestListRejectsBadFilters(t *testing.T) {
+	_, ana := newApp(t)
+	for _, q := range []string{"?status=x", "?topic=abc", "?topic=0"} {
+		if got := ana.Status("GET", "/api/deals"+q, nil); got != 400 {
+			t.Errorf("%s: status %d, want 400", q, got)
+		}
+	}
+}
+
+func TestListEmptyIsAnEmptyArray(t *testing.T) {
+	_, ana := newApp(t)
+	var raw map[string]any
+	ana.Do("GET", "/api/deals", nil, 200, &raw)
+	if list, ok := raw["deals"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("deals = %#v, want []", raw["deals"])
+	}
+}
+
+func TestListNeedsLogin(t *testing.T) {
+	app := apitest.New(t)
+	if got := app.Anon().Status("GET", "/api/deals", nil); got != 401 {
+		t.Fatalf("status %d, want 401", got)
+	}
+}
+
+func TestHideAndUnhide(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	stream := apitest.OpenStream(t, ana)
+
+	ana.Do("POST", "/api/matches/hide", map[string]int{"deal_id": 1, "topic_id": 1}, 204, nil)
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 1 || out.Deals[0].ID != 3 {
+		t.Fatalf("after hide: %+v", out.Deals)
+	}
+	select {
+	case line := <-stream:
+		if line == "" {
+			t.Fatal("empty stream line")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hiding did not tell the open tabs")
+	}
+
+	ana.Do("POST", "/api/matches/unhide", map[string]int{"deal_id": 1, "topic_id": 1}, 204, nil)
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 2 {
+		t.Fatalf("after unhide: %d deals, want 2", len(out.Deals))
+	}
+}
+
+func TestHideErrors(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	tests := []struct {
+		name string
+		body any
+		want int
+	}{
+		{"unknown pair", map[string]int{"deal_id": 3, "topic_id": 1}, 404},
+		{"missing ids", map[string]int{"deal_id": 1}, 400},
+		{"unknown field", map[string]any{"deal_id": 1, "topic_id": 1, "x": 1}, 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ana.Status("POST", "/api/matches/hide", tt.body); got != tt.want {
+				t.Fatalf("status %d, want %d", got, tt.want)
+			}
+		})
+	}
+	if got := app.Anon().Status("POST", "/api/matches/hide", map[string]int{"deal_id": 1, "topic_id": 1}); got != 401 {
+		t.Fatalf("anonymous: status %d, want 401", got)
+	}
+}
