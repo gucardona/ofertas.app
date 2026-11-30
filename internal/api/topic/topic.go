@@ -70,11 +70,12 @@ type input struct {
 	None          []string `json:"none"`
 }
 
-// load returns the topics ordered by name, or only the one with the given id when id is not zero.
-func (h *Handler) load(ctx context.Context, id int64) ([]topicDTO, error) {
+// load returns the topics of the account userID ordered by name, or only the one with the given id when id is not
+// zero.
+func (h *Handler) load(ctx context.Context, userID, id int64) ([]topicDTO, error) {
 	rows, err := h.DB.QueryContext(ctx,
-		`SELECT id, name, path, max_price_cents, urgent, paused FROM topics WHERE ? = 0 OR id = ?
-		 ORDER BY name COLLATE NOCASE, id`, id, id)
+		`SELECT id, name, path, max_price_cents, urgent, paused FROM topics WHERE (? = 0 OR id = ?) AND user_id = ?
+		 ORDER BY name COLLATE NOCASE, id`, id, id, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +98,8 @@ func (h *Handler) load(ctx context.Context, id int64) ([]topicDTO, error) {
 		return nil, err
 	}
 
-	terms, err := h.DB.QueryContext(ctx, `SELECT topic_id, kind, term FROM topic_terms ORDER BY topic_id, kind, term`)
+	terms, err := h.DB.QueryContext(ctx, `SELECT topic_id, kind, term FROM topic_terms
+		 WHERE topic_id IN (SELECT id FROM topics WHERE user_id = ?) ORDER BY topic_id, kind, term`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,9 +126,9 @@ func (h *Handler) load(ctx context.Context, id int64) ([]topicDTO, error) {
 	return out, terms.Err()
 }
 
-// list returns every topic.
+// list returns the caller's topics.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
-	topics, err := h.load(r.Context(), 0)
+	topics, err := h.load(r.Context(), httpx.UserIDFrom(r.Context()), 0)
 	if err != nil {
 		return err
 	}
@@ -134,7 +136,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// create saves a new topic and matches the recent deals against it.
+// create saves a new topic owned by the caller and matches the recent deals against it.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	in, err := readInput(w, r)
 	if err != nil {
@@ -143,8 +145,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	var id int64
 	err = h.InTx(r.Context(), func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(r.Context(),
-			`INSERT INTO topics (name, path, max_price_cents, urgent, paused, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
-			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now())).Scan(&id); err != nil {
+			`INSERT INTO topics (name, path, max_price_cents, urgent, paused, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now()), httpx.UserIDFrom(r.Context())).Scan(&id); err != nil {
 			return err
 		}
 		return saveTerms(r.Context(), tx, id, in)
@@ -155,7 +157,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	return h.finish(w, r, id, http.StatusCreated)
 }
 
-// update replaces a topic's fields and terms, hands the verdicts Claude gave back to the rules, and matches the recent deals against it again.
+// update replaces the fields of one of the caller's topics (another's id is 404) and terms, hands the verdicts Claude gave back to the rules, and matches the recent deals against it again.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
@@ -167,8 +169,8 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	}
 	err = h.InTx(r.Context(), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(r.Context(),
-			`UPDATE topics SET name = ?, path = ?, max_price_cents = ?, urgent = ?, paused = ? WHERE id = ?`,
-			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, id)
+			`UPDATE topics SET name = ?, path = ?, max_price_cents = ?, urgent = ?, paused = ? WHERE id = ? AND user_id = ?`,
+			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, id, httpx.UserIDFrom(r.Context()))
 		if err != nil {
 			return err
 		}
@@ -191,13 +193,16 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	return h.finish(w, r, id, http.StatusOK)
 }
 
-// finish rematches topic id, tells the open tabs and writes the saved topic. A failed rematch is logged and
-// does not fail the save: the next fetch round still matches new deals.
+// finish rematches topic id, tells the open tabs and writes the saved topic. Rematch is global, so the caller must
+// have proved that it owns id first: create inserted it with the caller as owner, and update's UPDATE matched only
+// a topic of the caller's. A failed rematch is logged and does not fail the save: the next fetch round still matches
+// new deals.
 func (h *Handler) finish(w http.ResponseWriter, r *http.Request, id int64, status int) error {
+	userID := httpx.UserIDFrom(r.Context())
 	if err := h.rematch.Rematch(r.Context(), id); err != nil {
 		h.Log.ErrorContext(r.Context(), "rematch topic", "topic", id, "err", err)
 	}
-	topics, err := h.load(r.Context(), id)
+	topics, err := h.load(r.Context(), userID, id)
 	if err != nil {
 		return err
 	}
@@ -209,13 +214,14 @@ func (h *Handler) finish(w http.ResponseWriter, r *http.Request, id int64, statu
 	return nil
 }
 
-// remove deletes a topic with its terms and matches.
+// remove deletes one of the caller's topics with its terms and matches (another's id is 404).
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
 		return err
 	}
-	res, err := h.DB.ExecContext(r.Context(), `DELETE FROM topics WHERE id = ?`, id)
+	res, err := h.DB.ExecContext(r.Context(), `DELETE FROM topics WHERE id = ? AND user_id = ?`, id,
+		httpx.UserIDFrom(r.Context()))
 	if err != nil {
 		return err
 	}

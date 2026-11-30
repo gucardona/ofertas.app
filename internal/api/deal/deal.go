@@ -52,7 +52,7 @@ type dealDTO struct {
 	Hidden  bool     `json:"hidden"`
 }
 
-// list returns the matches of one status, newest deal first, at most 200. Hidden matches are left out unless
+// list returns the matches of the caller's topics of one status, newest deal first, at most 200. Hidden matches are left out unless
 // hidden=1. The review list and review_count leave out paused topics. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
@@ -77,6 +77,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if q.Get("hidden") == "1" {
 		withHidden = 1
 	}
+	userID := httpx.UserIDFrom(r.Context())
 
 	rows, err := h.DB.QueryContext(r.Context(),
 		`SELECT d.id, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
@@ -89,9 +90,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		 JOIN deals d ON d.id = m.deal_id
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = ? AND (? = 0 OR m.topic_id = ?) AND (? = 1 OR m.hidden_at IS NULL)
-		   AND (m.verdict = 'yes' OR t.paused = 0)
+		   AND (m.verdict = 'yes' OR t.paused = 0) AND t.user_id = ?
 		 ORDER BY d.first_seen_at DESC, d.id DESC, t.id LIMIT ?`,
-		verdict, topicID, topicID, withHidden, listLimit)
+		verdict, topicID, topicID, withHidden, userID, listLimit)
 	if err != nil {
 		return err
 	}
@@ -117,8 +118,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	var review int
 	if err := h.DB.QueryRowContext(r.Context(),
 		`SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
-		 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0 AND (? = 0 OR m.topic_id = ?)`,
-		topicID, topicID).Scan(&review); err != nil {
+		 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0 AND (? = 0 OR m.topic_id = ?)
+		   AND t.user_id = ?`,
+		topicID, topicID, userID).Scan(&review); err != nil {
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deals": deals, "review_count": review})
@@ -141,7 +143,8 @@ func (h *Handler) unhide(w http.ResponseWriter, r *http.Request) error {
 	return h.setHidden(w, r, false)
 }
 
-// setHidden marks or clears hidden_at of the match in the request, answering 404 when there is no such match.
+// setHidden marks or clears hidden_at of the match in the request, answering 404 when there is no such match among
+// the caller's topics.
 func (h *Handler) setHidden(w http.ResponseWriter, r *http.Request, hide bool) error {
 	var in pair
 	if err := httpx.Decode(w, r, &in); err != nil {
@@ -154,8 +157,9 @@ func (h *Handler) setHidden(w http.ResponseWriter, r *http.Request, hide bool) e
 	if hide {
 		at = httpx.Stamp(h.Now())
 	}
-	res, err := h.DB.ExecContext(r.Context(), `UPDATE matches SET hidden_at = ? WHERE deal_id = ? AND topic_id = ?`,
-		at, in.DealID, in.TopicID)
+	res, err := h.DB.ExecContext(r.Context(), `UPDATE matches SET hidden_at = ? WHERE deal_id = ? AND topic_id = ?
+		 AND topic_id IN (SELECT id FROM topics WHERE user_id = ?)`,
+		at, in.DealID, in.TopicID, httpx.UserIDFrom(r.Context()))
 	if err != nil {
 		return err
 	}
@@ -167,7 +171,7 @@ func (h *Handler) setHidden(w http.ResponseWriter, r *http.Request, hide bool) e
 	return nil
 }
 
-// decide records a person's verdict, "yes" or "no", on a match that is still under review. A "yes" is marked as
+// decide records a person's verdict, "yes" or "no", on a match of one of their topics that is still under review. A "yes" is marked as
 // notified (the person is looking at it, so no push) and still goes to the next digest. Neither the rules nor
 // Claude change a manual decision afterwards.
 func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
@@ -189,8 +193,9 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
 	res, err := h.DB.ExecContext(r.Context(),
 		`UPDATE matches SET verdict = ?, manual_at = ?,
 		   notified_at = CASE WHEN ? = 'yes' THEN COALESCE(notified_at, ?) ELSE notified_at END
-		 WHERE deal_id = ? AND topic_id = ? AND verdict = 'maybe'`,
-		in.Verdict, stamp, in.Verdict, stamp, in.DealID, in.TopicID)
+		 WHERE deal_id = ? AND topic_id = ? AND verdict = 'maybe'
+		   AND topic_id IN (SELECT id FROM topics WHERE user_id = ?)`,
+		in.Verdict, stamp, in.Verdict, stamp, in.DealID, in.TopicID, httpx.UserIDFrom(r.Context()))
 	if err != nil {
 		return err
 	}
@@ -202,7 +207,7 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// undecide puts a manual decision back under review, for the "Desfazer" of the toast.
+// undecide puts a manual decision on one of the caller's topics back under review, for the "Desfazer" of the toast.
 func (h *Handler) undecide(w http.ResponseWriter, r *http.Request) error {
 	var in pair
 	if err := httpx.Decode(w, r, &in); err != nil {
@@ -213,7 +218,8 @@ func (h *Handler) undecide(w http.ResponseWriter, r *http.Request) error {
 	}
 	res, err := h.DB.ExecContext(r.Context(),
 		`UPDATE matches SET verdict = 'maybe', manual_at = NULL, review_issued_at = NULL
-		 WHERE deal_id = ? AND topic_id = ? AND manual_at IS NOT NULL`, in.DealID, in.TopicID)
+		 WHERE deal_id = ? AND topic_id = ? AND manual_at IS NOT NULL
+		   AND topic_id IN (SELECT id FROM topics WHERE user_id = ?)`, in.DealID, in.TopicID, httpx.UserIDFrom(r.Context()))
 	if err != nil {
 		return err
 	}

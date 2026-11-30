@@ -172,8 +172,6 @@ func TestSaveRematchesRecentDeals(t *testing.T) {
 
 	var created topicBody
 	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}, 201, &created)
-	// the topic handler does not set the owner yet (the ownership task does); the push needs one
-	app.Exec(`UPDATE topics SET user_id = ?`, ana.User.ID)
 	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}, 200, nil)
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE topic_id = `+itoa(created.ID)+` AND verdict = 'yes'`); n != 1 {
 		t.Fatalf("%d yes matches after create, want 1 (deal 1 only: deal 2 is over the price, deal 3 is too old)", n)
