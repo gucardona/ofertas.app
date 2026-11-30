@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -190,53 +189,6 @@ func TestParseVerdicts(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestReadToken(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(home, ".config", "ofertas", "token")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	tests := []struct {
-		name    string
-		env     string
-		file    string
-		mode    os.FileMode
-		want    string
-		wantErr bool
-	}{
-		{name: "env wins", env: "from-env", file: "x", mode: 0o600, want: "from-env"},
-		{name: "file", file: "from-file\n", mode: 0o600, want: "from-file"},
-		{name: "group readable", file: "t", mode: 0o640, wantErr: true},
-		{name: "world readable", file: "t", mode: 0o644, wantErr: true},
-		{name: "empty file", file: "\n", mode: 0o600, wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := os.WriteFile(path, []byte(tt.file), tt.mode); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(path, tt.mode); err != nil {
-				t.Fatal(err)
-			}
-			getenv := func(k string) string {
-				if k == "OFERTAS_INTERNAL_TOKEN" {
-					return tt.env
-				}
-				return ""
-			}
-			got, err := ReadToken(getenv, home)
-			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Errorf("ReadToken = %q, %v; want %q, err %v", got, err, tt.want, tt.wantErr)
-			}
-		})
-	}
-	t.Run("missing file", func(t *testing.T) {
-		if _, err := ReadToken(func(string) string { return "" }, t.TempDir()); err == nil {
-			t.Error("want error")
-		}
-	})
 }
 
 func TestBuildPromptUnknownPriceAndCeiling(t *testing.T) {

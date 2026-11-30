@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -72,31 +71,6 @@ func DefaultExec(ctx context.Context, dir, stdin, name string, args ...string) (
 		return nil, fmt.Errorf("review: %s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
-}
-
-// ReadToken returns the internal API token: OFERTAS_INTERNAL_TOKEN when set, else the contents of
-// ~/.config/ofertas/token, which must not be accessible to group or others.
-func ReadToken(getenv func(string) string, home string) (string, error) {
-	if t := strings.TrimSpace(getenv("OFERTAS_INTERNAL_TOKEN")); t != "" {
-		return t, nil
-	}
-	path := filepath.Join(home, ".config", "ofertas", "token")
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("review: token file: %w", err)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("review: %s is accessible to group or others (mode %o); run chmod 600", path, info.Mode().Perm())
-	}
-	b, err := os.ReadFile(path) //nolint:gosec // the path is the fixed token location under the home directory
-	if err != nil {
-		return "", fmt.Errorf("review: token file: %w", err)
-	}
-	t := strings.TrimSpace(string(b))
-	if t == "" {
-		return "", fmt.Errorf("review: %s is empty", path)
-	}
-	return t, nil
 }
 
 // Run reviews the pending pairs once. It does nothing, and returns nil, when there are none or the daily cap

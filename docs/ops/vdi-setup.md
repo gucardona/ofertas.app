@@ -78,22 +78,49 @@ The unit is hardened: the app only writes to `/var/lib/ofertas/production`, has 
 
 The CI deploy only swaps the binary; **the unit and the permissions are not updated automatically**. After a change to `deploy/ofertas@.service`, run as root from an up-to-date clone: `install -m 644 deploy/ofertas@.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart ofertas@production`, then check `systemctl status ofertas@production --no-pager` and `curl -fsS http://127.0.0.1:8001/healthz`. If the service does not start, `journalctl -u ofertas@production -n 50 --no-pager` shows the reason.
 
-### Claude review timer (user units)
+### Claude review timer
 
-`ofertas review` runs under the account where Claude Code is installed and logged in (`claude` on the PATH, signed in with the Pro plan), as a systemd **user** unit. It needs the internal token in `~/.config/ofertas/token`, the same value as `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env`; `ofertas review` refuses a file that group or others can read.
+`ofertas review` runs as its own system user, `ofertas-review`, which holds only the Claude Code login. It never runs
+under your own account: the binary in `/opt/ofertas/production/current` is written by the deploy user, so whoever can
+deploy can run code as the user that runs it.
 
-```bash
-install -d -m 700 ~/.config/ofertas
-install -m 600 /dev/null ~/.config/ofertas/token
-$EDITOR ~/.config/ofertas/token        # paste the token, nothing else
-install -d ~/.config/systemd/user
-install -m 644 deploy/ofertas-review.service deploy/ofertas-review.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now ofertas-review.timer
-sudo loginctl enable-linger "$USER"    # keep the timer running without a login session
-```
+1. Create the user, with its home in `/var/lib/ofertas-review` and no login shell:
 
-Check with `systemctl --user list-timers ofertas-review.timer` and `journalctl --user -u ofertas-review -n 50 --no-pager`. The unit calls `/opt/ofertas/production/current/ofertas review` with `OFERTAS_INTERNAL_URL=http://127.0.0.1:8101`; the user needs read and execute access to that path.
+   ```bash
+   useradd --system --create-home --home-dir /var/lib/ofertas-review --shell /usr/sbin/nologin ofertas-review
+   ```
+
+2. Install Claude Code for that user and log in once with the Pro plan (choose the Claude account, not an API key):
+
+   ```bash
+   sudo -u ofertas-review -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+   sudo -u ofertas-review -H /var/lib/ofertas-review/.local/bin/claude
+   ```
+
+   Inside Claude Code, finish the login, then leave with `/exit`.
+
+3. Give it the internal token (the same value as `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env`):
+
+   ```bash
+   install -m 600 /dev/null /etc/ofertas/review.env
+   $EDITOR /etc/ofertas/review.env
+   ```
+
+   ```ini
+   OFERTAS_INTERNAL_TOKEN=<the same token>
+   OFERTAS_INTERNAL_URL=http://127.0.0.1:8101
+   ```
+
+4. Install and start the timer (system units):
+
+   ```bash
+   install -m 644 deploy/ofertas-review.service deploy/ofertas-review.timer /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now ofertas-review.timer
+   ```
+
+Check with `systemctl list-timers ofertas-review.timer` and `journalctl -u ofertas-review -n 50 --no-pager`. A run with
+nothing pending ends right away without calling Claude. Ajustes in the app shows how many Claude calls were made today.
 
 ## 4. HTTPS (Caddy)
 
