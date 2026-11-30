@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ofertas/internal/api/auth"
+	"ofertas/internal/api/collect"
 	"ofertas/internal/api/deal"
 	"ofertas/internal/api/httpx"
 	"ofertas/internal/api/internalroutes"
@@ -28,6 +29,7 @@ type Server struct {
 	topics   *topic.Handler
 	sources  *apisource.Handler
 	settings *settings.Handler
+	collect  *collect.Handler
 	internal *internalroutes.Handler
 }
 
@@ -65,6 +67,7 @@ func New(db *sql.DB, cfg config.Config, bus *events.Bus, log *slog.Logger, opts 
 		topics:   topic.New(env, o.radar),
 		sources:  apisource.New(env, o.check),
 		settings: settings.New(env, o.radar.Ntfy),
+		collect:  collect.New(env, o.radar),
 		internal: internalroutes.New(env, cfg.InternalToken, o.radar),
 	}
 }
@@ -82,6 +85,7 @@ func (s *Server) Routes(spa fs.FS) http.Handler {
 	s.topics.Routes(mux, user)
 	s.sources.Routes(mux, user)
 	s.settings.Routes(mux, user)
+	s.collect.Routes(mux, user)
 
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.Handle("/api/", public(func(http.ResponseWriter, *http.Request) error { return httpx.ErrNotFound }))
