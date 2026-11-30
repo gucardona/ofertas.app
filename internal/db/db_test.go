@@ -107,8 +107,11 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 3 {
-		t.Errorf("user_version = %d, want latest %d (3)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 4 {
+		t.Errorf("user_version = %d, want latest %d (4)", v, latestVersion())
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'image_url'`); n != 1 {
+		t.Error("deals.image_url missing on a new database")
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('matches') WHERE name = 'manual_at'`); n != 1 {
 		t.Error("matches.manual_at missing on a new database")
