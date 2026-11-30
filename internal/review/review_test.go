@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,29 +76,37 @@ func TestRun(t *testing.T) {
 		wantExec     bool
 		wantCalls    int
 		wantVerdicts []verdict
+		wantLog      string
 	}{
 		{name: "no pairs", pending: `{"pairs":[],"calls_today":0,"daily_cap":60}`},
 		{
 			name: "one call below the cap still runs", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":59`, 1),
 			wantExec: true, wantCalls: 1, out: envelope(`[{"deal_id":1,"topic_id":10,"verdict":"yes"}]`),
 			wantVerdicts: []verdict{{1, 10, "yes"}},
+			wantLog:      "review: 2 pairs sent to Claude (call 60 of 60): 1 yes, 0 no, 1 unanswered",
 		},
-		{name: "cap reached", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":60`, 1)},
+		{
+			name: "cap reached", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":60`, 1),
+			wantLog: "review: daily cap reached (60 of 60), 2 pairs wait for tomorrow",
+		},
 		{
 			name: "plain array", pending: twoPairs, wantExec: true, wantCalls: 1,
 			out:          envelope(`[{"deal_id":1,"topic_id":10,"verdict":"yes"},{"deal_id":2,"topic_id":10,"verdict":"no"}]`),
 			wantVerdicts: []verdict{{1, 10, "yes"}, {2, 10, "no"}},
+			wantLog:      "review: 2 pairs sent to Claude (call 4 of 60): 1 yes, 1 no, 0 unanswered",
 		},
 		{
 			name: "fenced array", pending: twoPairs, wantExec: true, wantCalls: 1,
 			out:          envelope("```json\n[{\"deal_id\":1,\"topic_id\":10,\"verdict\":\"yes\"}]\n```"),
 			wantVerdicts: []verdict{{1, 10, "yes"}},
+			wantLog:      "review: 2 pairs sent to Claude (call 4 of 60): 1 yes, 0 no, 1 unanswered",
 		},
 		{
 			name: "drops unknown pairs and other verdicts", pending: twoPairs, wantExec: true, wantCalls: 1,
 			out: envelope(`[{"deal_id":1,"topic_id":10,"verdict":"maybe"},{"deal_id":9,"topic_id":10,"verdict":"yes"},` +
 				`{"deal_id":2,"topic_id":10,"verdict":"no"},{"deal_id":2,"topic_id":10,"verdict":"no"}]`),
 			wantVerdicts: []verdict{{2, 10, "no"}},
+			wantLog:      "review: 2 pairs sent to Claude (call 4 of 60): 0 yes, 1 no, 1 unanswered",
 		},
 		{name: "not json", pending: twoPairs, wantExec: true, wantCalls: 1, out: envelope("sorry, I cannot"), wantErr: true},
 		{
@@ -113,8 +122,9 @@ func TestRun(t *testing.T) {
 			var gotDir, gotStdin string
 			var dirExistedDuring bool
 			ran := false
+			var log bytes.Buffer
 			opts := Options{
-				BaseURL: f.start(t), Token: "tok",
+				BaseURL: f.start(t), Token: "tok", Log: &log,
 				Exec: func(_ context.Context, dir, stdin, name string, args ...string) ([]byte, error) {
 					ran = true
 					gotDir, gotStdin = dir, stdin
@@ -127,6 +137,9 @@ func TestRun(t *testing.T) {
 			err := Run(context.Background(), opts)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Run error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got := strings.TrimSpace(log.String()); got != tt.wantLog {
+				t.Errorf("log = %q, want %q", got, tt.wantLog)
 			}
 			if ran != tt.wantExec {
 				t.Fatalf("exec ran = %v, want %v", ran, tt.wantExec)
