@@ -78,6 +78,11 @@ func TestRun(t *testing.T) {
 		wantVerdicts []verdict
 	}{
 		{name: "no pairs", pending: `{"pairs":[],"calls_today":0,"daily_cap":60}`},
+		{
+			name: "one call below the cap still runs", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":59`, 1),
+			wantExec: true, wantCalls: 1, out: envelope(`[{"deal_id":1,"topic_id":10,"verdict":"yes"}]`),
+			wantVerdicts: []verdict{{1, 10, "yes"}},
+		},
 		{name: "cap reached", pending: strings.Replace(twoPairs, `"calls_today":3`, `"calls_today":60`, 1)},
 		{
 			name: "plain array", pending: twoPairs, wantExec: true, wantCalls: 1,

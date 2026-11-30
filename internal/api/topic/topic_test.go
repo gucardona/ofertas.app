@@ -213,5 +213,27 @@ func TestSaveResetsClaudeVerdicts(t *testing.T) {
 	}
 }
 
+func TestDeleteTopicCascadesMatches(t *testing.T) {
+	app, ana := newApp(t)
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
+		(1, 'a', 'TV LG OLED C6 55', 'Amazon', 'https://a.example/1', 500000, ?)`, httpx.Stamp(now.Add(-time.Hour)))
+	var one, two topicBody
+	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "all": []string{"oled"}}, 201, &one)
+	ana.Do("POST", "/api/topics", map[string]any{"name": "LG", "all": []string{"lg"}}, 201, &two)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches`); n != 2 {
+		t.Fatalf("%d matches before the delete, want 2", n)
+	}
+	ana.Do("DELETE", "/api/topics/"+itoa(one.ID), nil, 204, nil)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE topic_id = `+itoa(one.ID)); n != 0 {
+		t.Errorf("%d matches of the deleted topic remain", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE topic_id = `+itoa(two.ID)); n != 1 {
+		t.Errorf("%d matches of the other topic remain, want 1", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals`); n != 1 {
+		t.Errorf("deals = %d, want the deal kept", n)
+	}
+}
+
 // itoa formats n for a URL.
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

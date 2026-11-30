@@ -269,6 +269,57 @@ func TestVerdictYesPushesForAnUrgentTopic(t *testing.T) {
 	}
 }
 
+func TestVerdictYesOnOldDealGoesToDigestOnly(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 1)
+	app.Exec(`UPDATE deals SET first_seen_at = ?`, at(48*time.Hour))
+	app.Exec(`UPDATE matches SET review_issued_at = ?`, at(time.Minute))
+
+	var out verdictsBody
+	app.Internal(apitest.InternalToken, "POST", "/internal/verdicts", map[string]any{"verdicts": []verdict{{1, 1, "yes"}}}, &out)
+	if out.Applied != 1 {
+		t.Fatalf("out = %+v, want the verdict applied", out)
+	}
+	if pushes := app.Pushes().All(); len(pushes) != 0 {
+		t.Errorf("pushes = %+v, want none: a deal first seen 48 h ago is outside the 24 h push window", pushes)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'yes' AND notified_at IS NULL AND digest_at IS NULL`); n != 1 {
+		t.Error("the confirmed match must stay unnotified so the digest picks it up")
+	}
+}
+
+func TestVerdictIssuanceBoundary(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 2)
+	app.Exec(`UPDATE matches SET review_issued_at = ? WHERE deal_id = 1`, at(59*time.Minute))
+	app.Exec(`UPDATE matches SET review_issued_at = ? WHERE deal_id = 2`, at(61*time.Minute))
+	var out verdictsBody
+	app.Internal(apitest.InternalToken, "POST", "/internal/verdicts", map[string]any{"verdicts": []verdict{{1, 1, "no"}, {2, 1, "no"}}}, &out)
+	if out.Applied != 1 || out.Ignored != 1 {
+		t.Fatalf("out = %+v, want 1 applied (issued 59 min ago) and 1 ignored (issued 61 min ago)", out)
+	}
+	if got := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 1 AND decided_by = 'claude'`); got != 1 {
+		t.Error("the verdict on the pair issued 59 minutes ago was not applied")
+	}
+	if got := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 2 AND decided_by = 'claude'`); got != 0 {
+		t.Error("the verdict on the pair issued 61 minutes ago was applied")
+	}
+}
+
+func TestPendingIssuesJustUnderTheDailyCap(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 2)
+	app.Exec(`INSERT INTO review_calls (day, calls) VALUES ('2026-11-30', 59)`)
+	var out pendingBody
+	app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+	if len(out.Pairs) != 2 || out.CallsToday != 59 || out.DailyCap != 60 {
+		t.Fatalf("out = %+v, want both pairs at 59 of 60 calls", out)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE review_issued_at IS NOT NULL`); n != 2 {
+		t.Errorf("%d pairs issued, want 2", n)
+	}
+}
+
 func TestVerdictsTellTheOpenTabs(t *testing.T) {
 	app := newApp(t, nil)
 	ana := app.Register("Ana", "ana@example.com")

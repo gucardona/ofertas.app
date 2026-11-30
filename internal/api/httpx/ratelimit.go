@@ -11,18 +11,24 @@ type RateLimiter struct {
 	max    int
 	window time.Duration
 	hits   map[string][]time.Time
+	now    func() time.Time
 }
 
 // NewRateLimiter returns a limiter that allows limit attempts per key within window.
 func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
-	return &RateLimiter{max: limit, window: window, hits: map[string][]time.Time{}}
+	return NewRateLimiterWithClock(limit, window, time.Now)
+}
+
+// NewRateLimiterWithClock is NewRateLimiter with the clock the window is measured on, for tests.
+func NewRateLimiterWithClock(limit int, window time.Duration, now func() time.Time) *RateLimiter {
+	return &RateLimiter{max: limit, window: window, hits: map[string][]time.Time{}, now: now}
 }
 
 // Allow records an attempt and reports whether it is still within the limit.
 func (l *RateLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
+	now := l.now()
 	kept := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if now.Sub(t) < l.window {

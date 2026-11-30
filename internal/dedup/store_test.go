@@ -55,6 +55,8 @@ func TestStoreAdd(t *testing.T) {
 		wantPrice int // price of the first deal afterwards, 0 for NULL
 	}{
 		{"second source within window joins", 71 * time.Hour, post(1, "a", 300000), post(2, "b", 300000), "k", true, 2, 300000},
+		{"exactly 72 hours still joins", 72 * time.Hour, post(1, "a", 300000), post(2, "b", 300000), "k", true, 2, 300000},
+		{"one second past 72 hours is a new deal", 72*time.Hour + time.Second, post(1, "a", 300000), post(2, "b", 300000), "k", false, 1, 300000},
 		{"after the window it is a new deal", 73 * time.Hour, post(1, "a", 300000), post(2, "b", 300000), "k", false, 1, 300000},
 		{"other key is a new deal", time.Hour, post(1, "a", 300000), post(2, "b", 300000), "other", false, 1, 300000},
 		{"lower price wins", time.Hour, post(1, "a", 300000), post(2, "b", 250000), "k", true, 2, 250000},

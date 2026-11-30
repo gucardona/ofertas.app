@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	_ "time/tzdata" // the tests do not depend on the zone database of the machine
 
 	"ofertas/internal/config"
 	"ofertas/internal/db"
@@ -22,8 +23,17 @@ import (
 // _now is the frozen clock of the tests: 2026-11-30 12:00 in São Paulo is 15:00 UTC.
 var _now = time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
 
-// _brt is the location of the tests, three hours behind UTC.
-var _brt = time.FixedZone("BRT", -3*3600)
+// _brt is the location of the tests: São Paulo, three hours behind UTC.
+var _brt = mustLocation("America/Sao_Paulo")
+
+// mustLocation loads a time zone or panics.
+func mustLocation(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
 
 // fakeSource returns canned posts, or an error, for any lastPostID.
 type fakeSource struct {
@@ -80,6 +90,7 @@ func (f *fakePusher) titles() []string {
 
 // fakeMailer records the digests it receives.
 type fakeMailer struct {
+	attempts int
 	subjects []string
 	html     []string
 	text     []string
@@ -88,6 +99,7 @@ type fakeMailer struct {
 
 // Send records the message, or fails when err is set.
 func (f *fakeMailer) Send(subject, htmlBody, textBody string) error {
+	f.attempts++
 	if f.err != nil {
 		return f.err
 	}

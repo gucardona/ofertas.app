@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"ofertas/internal/source"
 )
 
 // TestDigestOnce checks when the digest goes out and what it marks.
@@ -119,8 +121,9 @@ func TestDigestOnceEmptyDoesNotConsumeTheDay(t *testing.T) {
 	}
 }
 
-// TestDigestLoop checks that the loop ticks every minute, backs off after a failure and stops on cancel.
-func TestDigestLoop(t *testing.T) {
+// TestDigestLoopBacksOffAfterAFailure checks that the loop ticks every minute, waits 15 minutes after a failed
+// send before trying again, and stops on cancel.
+func TestDigestLoopBacksOffAfterAFailure(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
@@ -137,7 +140,7 @@ func TestDigestLoop(t *testing.T) {
 		waits = append(waits, d)
 		clock = clock.Add(d)
 		if len(waits) == 3 {
-			e.mail.err = nil
+			e.mail.err = nil // the mail server is back, but the loop must still wait out its backoff
 		}
 		if len(waits) == 20 {
 			cancel()
@@ -160,5 +163,96 @@ func TestDigestLoop(t *testing.T) {
 	}
 	if len(e.mail.subjects) != 1 {
 		t.Errorf("digests = %d, want 1 after the retry window", len(e.mail.subjects))
+	}
+	if e.mail.attempts != 2 {
+		t.Errorf("send attempts = %d, want 2: one failure, then one retry after 15 minutes (not one per tick)", e.mail.attempts)
+	}
+}
+
+// TestDigestIncludesClaudeYes checks that a "yes" Claude gave to an old deal, one too old for a push, still
+// goes into the digest while the deal is inside the digest window.
+func TestDigestIncludesClaudeYes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 0))
+	e.addTopic(t, "TV LG C6", true, false, 500000, "oled")
+	e.run(t)
+	if got := str(t, e.db, `SELECT verdict FROM matches`); got != "maybe" {
+		t.Fatalf("verdict = %q, want maybe (price unknown under a ceiling)", got)
+	}
+	exec(t, e.db, `UPDATE deals SET first_seen_at = '2026-11-27T15:00:00Z'`) // three days old
+	exec(t, e.db, `UPDATE matches SET verdict = 'yes', decided_by = 'claude'`)
+	if err := e.NotifyPending(context.Background()); err != nil || len(e.push.pushes) != 0 {
+		t.Fatalf("NotifyPending: err = %v, pushes = %d, want none for a deal older than 24 h", err, len(e.push.pushes))
+	}
+
+	e.Now = func() time.Time { return _now.Add(8 * time.Hour) }
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.html) != 1 || !contains(e.mail.html[0], "TV LG OLED C6") {
+		t.Fatalf("digest = %v, want one mail with the deal", e.mail.subjects)
+	}
+}
+
+// TestDigestDayBoundaryLocal checks that "today" is the local day: a digest sent at 23:30 São Paulo time, which is
+// already the next day in UTC, counts for the local day, and 00:30 the next local day is before the digest hour.
+func TestDigestDayBoundaryLocal(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
+	e.addTopic(t, "TV LG C6", false, false, 0, "oled")
+	e.run(t)
+
+	e.Now = func() time.Time { return time.Date(2026, 12, 1, 2, 30, 0, 0, time.UTC) } // 23:30 on Nov 30 in São Paulo
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.subjects) != 1 {
+		t.Fatalf("digests at 23:30 = %d, want 1", len(e.mail.subjects))
+	}
+	if got := str(t, e.db, `SELECT value FROM settings WHERE key = 'digest_last_sent'`); got != "2026-11-30" {
+		t.Errorf("digest_last_sent = %q, want the local date 2026-11-30", got)
+	}
+
+	// a new deal arrives; at 00:30 the next local day the digest hour has not come yet
+	e.Now = func() time.Time { return time.Date(2026, 12, 1, 3, 30, 0, 0, time.UTC) }
+	e.sources["vrlofertas"].posts = []source.Post{post("2", "TV LG OLED C6 65", 800000)}
+	e.run(t)
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.subjects) != 1 {
+		t.Errorf("digests at 00:30 = %d, want still 1", len(e.mail.subjects))
+	}
+
+	e.Now = func() time.Time { return time.Date(2026, 12, 1, 23, 30, 0, 0, time.UTC) } // 20:30 on Dec 1
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.subjects) != 2 {
+		t.Errorf("digests on Dec 1 evening = %d, want 2", len(e.mail.subjects))
+	}
+}
+
+// TestDigestUnknownPriceRendersSemPreco checks that a deal with no price shows "Sem preço" in both bodies.
+func TestDigestUnknownPriceRendersSemPreco(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 0))
+	e.addTopic(t, "TV LG C6", false, false, 0, "oled")
+	e.run(t)
+	e.Now = func() time.Time { return _now.Add(8 * time.Hour) }
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.html) != 1 {
+		t.Fatalf("digests = %d, want 1", len(e.mail.html))
+	}
+	if !contains(e.mail.html[0], "Sem preço") || !contains(e.mail.text[0], "Sem preço") {
+		t.Errorf("bodies lack \"Sem preço\":\nhtml: %s\ntext: %s", e.mail.html[0], e.mail.text[0])
+	}
+	if contains(e.mail.html[0]+e.mail.text[0], "R$ 0,00") {
+		t.Error("a zero price was printed")
 	}
 }
