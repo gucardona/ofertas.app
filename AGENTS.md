@@ -4,7 +4,7 @@ How to work in this repository, for people and coding agents alike.
 
 ## Rules that never bend
 
-1. **Production data is never reset.** The production database holds real data once the app is live. Schema changes go through a new migration in `internal/db/migrations/`, applied in place. Never edit `schema.sql` or a migration that has shipped, and never drop or recreate tables to "start clean". Until the first deploy, `schema.sql` at version 1 is the baseline and there are no migrations yet.
+1. **Production data is never reset.** The production database holds real data once the app is live. Schema changes go through a new migration in `internal/db/migrations/`, applied in place. Never edit `schema.sql` or a migration that has shipped, and never drop or recreate tables to "start clean". `schema.sql` is the frozen version 1 baseline; production has run since 2026-11-30, and the first migration is `0002_deal_ended.sql`.
 2. **Merging to master deploys to production.** Only the maintainer merges.
 3. **No secrets in the repo, in issues or in chat.** That covers `OFERTAS_INTERNAL_TOKEN`, `OFERTAS_NTFY_TOPIC`, `OFERTAS_SMTP_PASSWORD`, SSH keys and database copies.
 4. **Refactors do not change behavior.** A PR that moves, renames or documents code must not change what the app does. A fix on a runtime path is its own PR.

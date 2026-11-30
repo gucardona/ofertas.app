@@ -24,6 +24,7 @@ Scraped HTML, deal text and redirect targets. Controls:
 
 - **Fetch limits** on every source: 15 second client timeout, 5 MB body cap (`io.LimitReader`), a fixed `User-Agent` (`internal/source`).
 - **SSRF filter** when resolving short links (`internal/dedup`): only public global unicast addresses are dialed, checked after DNS resolution so rebinding is covered; private, loopback, link-local, CGNAT, benchmarking, reserved, NAT64 and 6to4 ranges are refused. The client ignores proxy settings, keeps no cookies, follows at most 5 redirects, only to http and https, sends only `HEAD` and `GET`, reads at most 64 KB and gives up after 5 seconds.
+- **Promobit offer pages**: the hourly end check fetches only URLs under `https://www.promobit.com.br/oferta/` (`source.Promobit.OfferStatus` refuses anything else), with the same fetch limits.
 - **`http(s)` only**: a link that is not an absolute http or https URL is dropped wherever it appears.
 - **The web app** escapes everything it renders (React) and runs under a strict CSP.
 - **E-mail** is built with `html/template`, has a fixed subject with no deal text in the headers, and links only to http(s). It is sent from a Gmail account made only for this app, so the app password on the server opens no other mailbox.

@@ -6,6 +6,7 @@ Every lasting decision about ofertas.app, newest first, with a link to where it 
 
 | Date | Decision | Where |
 |---|---|---|
+| 2026-11-30 | A deal from Promobit is marked ended when its offer page says `FINISHED` (checked hourly, deals people can see, last 7 days); an ended deal is not pushed or e-mailed and shows struck through. Deals older than 48 h show "Pode ter acabado". Telegram channels are not checked: they never mark a deal ended. First migration (`0002`). | [design](superpowers/specs/2026-11-30-ended-deals-design.md), #13 |
 | 2026-11-30 | Saving a topic pushes its recent matches under the usual rule (urgent, first seen in the last 24 hours, once per deal and topic). It replaces the v1 rule that sent them only to the digest. | #8 |
 | 2026-11-30 | `golang.org/x/net/html` is allowed as a dependency beyond the standard's two (`modernc.org/sqlite`, `golang.org/x/crypto`), to parse the Telegram channel pages. Parsing HTML with regular expressions would be fragile and unsafe. | [plan](superpowers/plans/2026-11-30-ofertas-v1.md) |
 | 2026-11-30 | The skeleton is copied from gastos.app: stack, layout, UI kit, auth, CI and deploy. The wallet pattern is dropped, since this is a personal app. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
