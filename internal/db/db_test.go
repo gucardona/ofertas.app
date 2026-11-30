@@ -107,8 +107,8 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 4 {
-		t.Errorf("user_version = %d, want latest %d (4)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 5 {
+		t.Errorf("user_version = %d, want latest %d (5)", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'image_url'`); n != 1 {
 		t.Error("deals.image_url missing on a new database")
@@ -154,8 +154,8 @@ func TestSeedSourcesAndSettings(t *testing.T) {
 		}
 		settings[k] = v
 	}
-	if len(settings) != 2 || settings["digest_enabled"] != "1" || settings["digest_hour"] != "20" {
-		t.Errorf("settings = %v, want digest_enabled=1 and digest_hour=20", settings)
+	if len(settings) != 0 { // migration 0005 moved the digest settings to the users columns
+		t.Errorf("settings = %v, want none on a new database", settings)
 	}
 }
 
@@ -475,5 +475,125 @@ func TestMigration0002KeepsDealsAndAddsEndedAt(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".pre-v1.bak"); err != nil {
 		t.Errorf("no copy of the v1 database: %v", err)
+	}
+}
+
+// openAtV4 builds a database as production was before migration 0005: the shipped migrations 0002 to 0004 applied.
+func openAtV4(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	swapMigrations(t, _migrations[:3])
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 4 {
+		t.Fatalf("user_version = %d, want 4", v)
+	}
+	return d
+}
+
+// TestMigration0005MovesTheDigestAndClaimsTheTopics checks the users migration on a database with data: the first
+// account becomes the administrator and owns every topic, the old digest settings move to its columns, and a copy of
+// the v4 database is saved.
+func TestMigration0005MovesTheDigestAndClaimsTheTopics(t *testing.T) {
+	tests := []struct {
+		name     string
+		hour     string // the old digest_hour setting; "" means the row is absent
+		wantHour int
+	}{
+		{name: "a valid hour", hour: "7", wantHour: 7},
+		{name: "midnight", hour: "0", wantHour: 0},
+		{name: "not a number", hour: "noite", wantHour: 20},
+		{name: "above the range", hour: "24", wantHour: 20},
+		{name: "negative", hour: "-3", wantHour: 20},
+		{name: "no row", hour: "", wantHour: 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(testutil.TempDir(t), "t.db")
+			shipped := _migrations
+			d := openAtV4(t, path)
+			mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h'), (9, 'Outra', 'o@x', 'h')`)
+			mustExec(t, d, `INSERT INTO topics (id, name) VALUES (1, 'TV'), (2, 'Geladeira')`)
+			mustExec(t, d, `INSERT INTO deals (id, product_key, title, url) VALUES (1, 'k', 'T', 'https://x.test/')`)
+			mustExec(t, d, `INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'maybe', 'rules')`)
+			mustExec(t, d, `DELETE FROM settings WHERE key IN ('digest_enabled', 'digest_hour')`)
+			mustExec(t, d, `INSERT INTO settings (key, value) VALUES ('digest_enabled', '0'), ('digest_last_sent', '2026-11-29'), ('review_paused_until', 'x')`)
+			if tt.hour != "" {
+				mustExec(t, d, fmt.Sprintf(`INSERT INTO settings (key, value) VALUES ('digest_hour', '%s')`, tt.hour))
+			}
+			_ = d.Close()
+
+			_migrations = shipped // the cleanup of openAtV4 restores it too
+			d, err := Open(path)
+			if err != nil {
+				t.Fatalf("migrate: %v", err)
+			}
+			defer func() { _ = d.Close() }()
+			if v := count(t, d, `PRAGMA user_version`); v != 5 {
+				t.Errorf("user_version = %d, want 5", v)
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM users WHERE id = 3 AND is_admin = 1`) + count(t, d, `SELECT COUNT(*) FROM users WHERE id = 9 AND is_admin = 0`); n != 2 {
+				t.Error("the first account should be the only administrator")
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM topics WHERE user_id = 3`); n != 2 {
+				t.Errorf("%d topics owned by the first account, want 2", n)
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM matches WHERE topic_id = 1`); n != 1 {
+				t.Error("the match did not survive")
+			}
+			var enabled, hour int
+			var last string
+			if err := d.QueryRow(`SELECT digest_enabled, digest_hour, digest_last_sent FROM users WHERE id = 3`).Scan(&enabled, &hour, &last); err != nil {
+				t.Fatal(err)
+			}
+			if enabled != 0 || hour != tt.wantHour || last != "2026-11-29" {
+				t.Errorf("digest columns = %d, %d, %q; want 0, %d, 2026-11-29", enabled, hour, last, tt.wantHour)
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM users WHERE id = 9 AND digest_enabled = 1 AND digest_hour = 20 AND digest_last_sent = '' AND digest_to = '' AND push_topic IS NULL`); n != 1 {
+				t.Error("the other account should keep the column defaults")
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM settings WHERE key IN ('digest_enabled', 'digest_hour', 'digest_last_sent')`); n != 0 {
+				t.Error("the digest settings rows should be gone")
+			}
+			if n := count(t, d, `SELECT COUNT(*) FROM settings WHERE key = 'review_paused_until'`); n != 1 {
+				t.Error("other settings must stay")
+			}
+			if _, err := os.Stat(path + ".pre-v4.bak"); err != nil {
+				t.Errorf("no copy of the v4 database: %v", err)
+			}
+		})
+	}
+}
+
+// TestMigration0005OnAnEmptyDatabase checks the migration when there are no users or topics (a fresh install, or a
+// v4 database nobody signed up on): it must still apply, and make nobody an administrator.
+func TestMigration0005OnAnEmptyDatabase(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV4(t, path)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 5 {
+		t.Errorf("user_version = %d, want 5", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM users`); n != 0 {
+		t.Errorf("%d users, want none", n)
+	}
+}
+
+// TestTopicOwnerIsDeletedWithTheUser checks that topics.user_id cascades, so removing a person removes their topics.
+func TestTopicOwnerIsDeletedWithTheUser(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	mustExec(t, d, `INSERT INTO topics (id, name, user_id) VALUES (1, 'TV', 1)`)
+	mustExec(t, d, `DELETE FROM users WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) FROM topics`); n != 0 {
+		t.Fatalf("%d topics left, want 0", n)
 	}
 }

@@ -26,8 +26,8 @@ func TestDigestOnce(t *testing.T) {
 		{"after the hour it sends", _now.Add(9 * time.Hour), "", false, nil, 1, 1, false}, // 21:00 BRT
 		{"at the hour it sends", _now.Add(8 * time.Hour), "", false, nil, 1, 1, false},    // 20:00 BRT
 		{"before the hour it waits", _now.Add(4 * time.Hour), "", false, nil, 0, 0, false},
-		{"disabled in settings", _now.Add(8 * time.Hour), `UPDATE settings SET value = '0' WHERE key = 'digest_enabled'`, false, nil, 0, 0, false},
-		{"custom hour", _now.Add(time.Hour), `UPDATE settings SET value = '13' WHERE key = 'digest_hour'`, false, nil, 1, 1, false},
+		{"disabled in settings", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_enabled', '0')`, false, nil, 0, 0, false},
+		{"custom hour", _now.Add(time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_hour', '13')`, false, nil, 1, 1, false},
 		{"already sent today", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_last_sent', '2026-11-30')`, false, nil, 0, 0, false},
 		{"sent yesterday", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_last_sent', '2026-11-29')`, false, nil, 1, 1, false},
 		{"hidden match is left out", _now.Add(8 * time.Hour), `UPDATE matches SET hidden_at = '2026-11-30T16:00:00Z'`, false, nil, 0, 0, false},
