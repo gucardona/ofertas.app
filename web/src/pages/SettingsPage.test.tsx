@@ -4,9 +4,17 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ctx } from "../app/context";
-import { appCtx, mockFetch } from "../test/fixtures";
+import type { Settings as SettingsData } from "../api/types";
+import { appCtx, bodyOf, mockFetch as rawMockFetch } from "../test/fixtures";
 import { ToastProvider } from "../ui/Toast";
 import { Settings } from "./Settings";
+
+const settings: SettingsData = { digest_enabled: true, digest_hour: 20, review_calls_today: 12, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
+
+/** Answers GET /api/settings with `settings` (or `over` of it), and everything else with `reply`. */
+function mockFetch(reply: Parameters<typeof rawMockFetch>[0] = {}, over: Partial<SettingsData> = {}) {
+  return rawMockFetch((url, init) => (url === "/api/settings" && init.method === "GET" ? { body: { ...settings, ...over } } : typeof reply === "function" ? reply(url, init) : reply));
+}
 
 function renderSettings() {
   render(
@@ -88,8 +96,8 @@ describe("Settings", () => {
     const user = renderSettings();
     await user.click(screen.getByRole("button", { name: "Sair" }));
     expect(await screen.findByText("tela de login")).toBeTruthy();
-    expect(fetch.mock.calls[0][0]).toBe("/api/auth/logout");
-    expect(fetch.mock.calls[0][1]!.method).toBe("POST");
+    const logout = fetch.mock.calls.find((c) => c[0] === "/api/auth/logout")!; // the settings are fetched too, so it is not the first call
+    expect(logout[1]!.method).toBe("POST");
   });
 
   it("signing out works even if the call fails (offline)", async () => {
@@ -98,5 +106,71 @@ describe("Settings", () => {
     const user = renderSettings();
     await user.click(screen.getByRole("button", { name: "Sair" }));
     await waitFor(() => expect(screen.getByText("tela de login")).toBeTruthy());
+  });
+});
+
+describe("Settings, avisos", () => {
+  it("shows how many Claude calls were used today", async () => {
+    mockFetch();
+    renderSettings();
+    expect(await screen.findByText("Claude hoje: 12 de 60")).toBeTruthy();
+  });
+
+  it("the test notification is sent and its result told in a toast", async () => {
+    const fetch = mockFetch({ body: { ok: true } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Notificação de teste enviada"));
+    const call = fetch.mock.calls.find((c) => c[0] === "/api/settings/ntfy-test")!;
+    expect(call[1]?.method).toBe("POST");
+  });
+
+  it("tells the server's reason when the test notification fails", async () => {
+    mockFetch({ status: 409, body: { error: { code: "conflict", message: "As notificações não estão configuradas.", fields: {} } } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("As notificações não estão configuradas."));
+  });
+
+  it("turning the digest off sends only that field", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const toggle = await screen.findByRole("switch", { name: "Resumo diário por e-mail" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(fetch.mock.calls[put][0]).toBe("/api/settings");
+    expect(bodyOf(fetch, put)).toEqual({ digest_enabled: false });
+  });
+
+  it("changing the hour sends it when the field is left", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = (await screen.findByLabelText("Hora do resumo")) as HTMLInputElement;
+    expect(hour.value).toBe("20");
+    await user.clear(hour);
+    await user.type(hour, "7");
+    await user.tab();
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(bodyOf(fetch, put)).toEqual({ digest_hour: 7 });
+  });
+
+  it("an hour out of range is not sent", async () => {
+    const fetch = mockFetch({ body: {} });
+    const user = renderSettings();
+    const hour = await screen.findByLabelText("Hora do resumo");
+    await user.clear(hour);
+    await user.type(hour, "25");
+    await user.tab();
+    expect(screen.getByText("Escolha uma hora entre 0 e 23.")).toBeTruthy();
+    expect(fetch.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
+  });
+
+  it("without e-mail configured on the server the digest cannot be switched on", async () => {
+    mockFetch({}, { digest_configured: false, digest_enabled: false });
+    renderSettings();
+    const toggle = await screen.findByRole("switch", { name: "Resumo diário por e-mail" });
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("E-mail não configurado no servidor")).toBeTruthy();
   });
 });

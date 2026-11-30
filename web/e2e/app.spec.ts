@@ -101,3 +101,58 @@ test("invite code: a wrong code is refused, the right one creates the account", 
   await page.getByRole("button", { name: "Criar conta" }).click();
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
 });
+
+// Topics belong to the whole household, not to a user, so this test deletes what it creates: the other tests expect none.
+test("a new topic created through the sheet is listed, and Ofertas says nothing matched yet", async ({ page }) => {
+  await signUpAndEnter(page, "Eva");
+  const topicName = "Teclado mecânico";
+  await page.getByRole("button", { name: "Novo tópico" }).filter({ visible: true }).first().click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Nome", { exact: true }).fill(topicName);
+  await sheet.getByLabel("Preço máximo").fill("300");
+  await expect(sheet.getByRole("button", { name: "Remover mecânico" })).toBeVisible(); // the name's words are proposed as "Deve conter"
+  await sheet.getByRole("button", { name: "Criar" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText("Tópico criado")).toBeVisible();
+
+  const nav = page.getByRole("navigation", { name: "Navegação" }).filter({ visible: true });
+  await nav.getByRole("link", { name: "Tópicos" }).click();
+  const row = page.getByRole("button", { name: /Teclado mecânico/ });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("até R$ 300");
+
+  await nav.getByRole("link", { name: "Ofertas" }).click();
+  await expect(page.getByRole("button", { name: "Teclado mecânico" })).toBeVisible(); // its filter chip
+  await expect(page.getByText(/Nenhuma oferta combinou ainda/)).toBeVisible();
+
+  await nav.getByRole("link", { name: "Tópicos" }).click();
+  await row.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Excluir tópico" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar exclusão" }).click();
+  await expect(page.getByText("Tópico excluído")).toBeVisible();
+  await expect(row).toBeHidden();
+});
+
+test("a source is turned off in Fontes and stays off after a reload", async ({ page }) => {
+  await signUpAndEnter(page, "Fabi");
+  const nav = page.getByRole("navigation", { name: "Navegação" }).filter({ visible: true });
+  await nav.getByRole("link", { name: "Fontes" }).click();
+  const source = page.getByRole("switch", { name: "VRL Melhores Promoções" });
+  await expect(source).toHaveAttribute("aria-checked", "true");
+  await source.click();
+  await expect(source).toHaveAttribute("aria-checked", "false");
+  await page.reload();
+  await expect(source).toHaveAttribute("aria-checked", "false");
+  await source.click(); // leaves the database as it found it for the next project
+  await expect(source).toHaveAttribute("aria-checked", "true");
+});
+
+test("Ajustes shows the alerts and the digest controls", async ({ page }) => {
+  await signUpAndEnter(page, "Gabi");
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enviar notificação de teste" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Resumo diário por e-mail" })).toBeVisible();
+  await expect(page.getByLabel("Hora do resumo")).toHaveValue("20");
+  await expect(page.getByText(/Claude hoje: \d+ de \d+/)).toBeVisible();
+});

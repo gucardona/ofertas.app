@@ -2,15 +2,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
+import { useSettings } from "../api/queries";
 import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
 import { PasswordSheet } from "../features/account/PasswordSheet";
-import { useAction } from "../hooks/useAction";
+import { errorMessage, useAction } from "../hooks/useAction";
 import { setTheme, storedTheme, type Theme } from "../lib/theme";
 import { ListGroup, ListRow } from "../ui/ListGroup";
 import { Segmented } from "../ui/Segmented";
+import { Switch } from "../ui/Switch";
+import { useToast } from "../ui/Toast";
 
-/** Ajustes: the account (name, e-mail, password), the theme and sign out. */
+/** Ajustes: the account (name, e-mail, password), the alerts (test push, digest, Claude use), the theme and sign out. */
 export function Settings() {
   return (
     <>
@@ -18,6 +21,7 @@ export function Settings() {
       <h1 className="page-title">Ajustes</h1>
       <div className="screen">
         <Profile />
+        <Alerts />
         <Appearance />
         <SignOut />
       </div>
@@ -43,6 +47,58 @@ function Profile() {
       </ListGroup>
       {rename.error && <p className="error" role="alert">{rename.error}</p>}
       <PasswordSheet open={changing} onClose={() => setChanging(false)} />
+    </>
+  );
+}
+
+function Alerts() {
+  const settings = useSettings();
+  const { run } = useAction();
+  const toast = useToast();
+  const [hour, setHour] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
+  const s = settings.data;
+  if (!s) return null;
+
+  async function sendTest() {
+    try {
+      await api.post("/settings/ntfy-test");
+      toast("Notificação de teste enviada");
+    } catch (e) {
+      toast(errorMessage(e));
+    }
+  }
+
+  function saveHour() {
+    if (hour === null) return;
+    const n = Number(hour);
+    setHour(null);
+    if (hour.trim() === "" || !Number.isInteger(n) || n < 0 || n > 23) return setProblem("Escolha uma hora entre 0 e 23.");
+    setProblem("");
+    if (n !== s?.digest_hour) void run(() => api.put("/settings", { digest_hour: n }), "Horário salvo");
+  }
+
+  return (
+    <>
+      <ListGroup>
+        <ListRow label="Enviar notificação de teste" onClick={() => void sendTest()} chevron />
+        <ListRow
+          label="Resumo diário por e-mail"
+          value={s.digest_configured ? undefined : "E-mail não configurado no servidor"}
+          trailing={<Switch label="Resumo diário por e-mail" checked={s.digest_enabled} disabled={!s.digest_configured} onChange={(v) => void run(() => api.put("/settings", { digest_enabled: v }))} />}
+        />
+        <div className="list-row">
+          <label htmlFor="digest-hour" className="lr-label">Hora do resumo</label>
+          <input
+            id="digest-hour" className="desc-input hour-input" type="number" inputMode="numeric" min={0} max={23}
+            disabled={!s.digest_configured} aria-invalid={problem ? true : undefined} aria-describedby={problem ? "digest-hour-error" : undefined}
+            value={hour ?? s.digest_hour} onChange={(e) => setHour(e.target.value)} onBlur={saveHour}
+          />
+          <span className="muted" aria-hidden="true">h</span>
+        </div>
+        <div className="list-row"><span className="lr-label">Claude hoje: {s.review_calls_today} de {s.review_daily_cap}</span></div>
+      </ListGroup>
+      {problem && <p className="error" id="digest-hour-error" role="alert">{problem}</p>}
     </>
   );
 }

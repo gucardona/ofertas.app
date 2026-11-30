@@ -14,6 +14,15 @@ function renderAt(route: string) {
   );
 }
 
+/** What the screens fetch, empty: topics, sources, deals and settings. */
+const other = (url: string) => ({
+  body: url === "/api/topics" ? { topics: [] }
+    : url === "/api/sources" ? { sources: [] }
+    : url.startsWith("/api/deals") ? { deals: [], review_count: 0 }
+    : url === "/api/settings" ? { digest_enabled: true, digest_hour: 20, review_calls_today: 0, review_daily_cap: 60, ntfy_configured: false, digest_configured: false }
+    : {},
+});
+
 beforeEach(() => {
   vi.stubGlobal("EventSource", class { onmessage = null; close() {} });
 });
@@ -25,25 +34,25 @@ describe("App routes", () => {
     ["/fontes", "Fontes"],
     ["/ajustes", "Ajustes"],
   ])("%s shows its screen", async (route, title) => {
-    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : other(url)));
     renderAt(route);
     expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
   });
 
   it("an unknown address goes to Ofertas", async () => {
-    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : other(url)));
     renderAt("/nao-existe");
     expect(await screen.findByRole("heading", { level: 1, name: "Ofertas" })).toBeTruthy();
   });
 
   it("without a session it lands on the login", async () => {
-    mockFetch((url) => (url === "/api/me" ? { status: 401, body: { error: { code: "unauthenticated", message: "Faça login para continuar" } } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { status: 401, body: { error: { code: "unauthenticated", message: "Faça login para continuar" } } } : other(url)));
     renderAt("/topicos");
     expect(await screen.findByRole("button", { name: "Entrar" })).toBeTruthy();
   });
 
   it("the + button opens the Novo tópico sheet, and Fechar closes it", async () => {
-    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : other(url)));
     renderAt("/");
     await screen.findByRole("heading", { level: 1, name: "Ofertas" });
     await userEvent.click(screen.getAllByRole("button", { name: "Novo tópico" })[0]);
@@ -54,7 +63,7 @@ describe("App routes", () => {
   });
 
   it("the N shortcut opens the sheet, except while typing", async () => {
-    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : other(url)));
     renderAt("/ajustes");
     await screen.findByRole("heading", { level: 1, name: "Ajustes" });
     await userEvent.type(screen.getByLabelText("Seu nome"), "n");
@@ -65,7 +74,7 @@ describe("App routes", () => {
   });
 
   it("a failed load offers retry and sign out", async () => {
-    mockFetch((url) => (url === "/api/me" ? { status: 500, body: { error: { code: "internal", message: "Erro interno" } } } : { body: [] }));
+    mockFetch((url) => (url === "/api/me" ? { status: 500, body: { error: { code: "internal", message: "Erro interno" } } } : other(url)));
     renderAt("/");
     expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sair" })).toBeTruthy();
