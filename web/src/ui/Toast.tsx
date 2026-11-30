@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
-export type ToastOptions = { action?: { label: string; run: () => void } };
+type ToastAction = { label: string; run: () => void };
+export type ToastOptions = { action?: ToastAction; more?: ToastAction };
 type Toast = { id: number; message: string } & ToastOptions;
 type ToastApi = { toast: (message: string, opts?: ToastOptions) => void; current: Toast | null; dismiss: () => void; pause: (on: boolean) => void };
 
@@ -49,7 +50,7 @@ export function ToastView() {
         // biome-ignore lint/a11y/noStaticElementInteractions: hover and focus only pause the timer; the buttons inside are the controls
         <div className="toast" key={t.id} onMouseEnter={() => pause(true)} onMouseLeave={() => pause(false)} onFocus={() => pause(true)} onBlur={() => pause(false)}>
           <span className="toast-text">{t.message}</span>
-          {t.action && <button type="button" className="toast-action" onClick={() => { dismiss(); t.action!.run(); }}>{t.action.label}</button>}
+          {[t.action, t.more].map((a) => a && <button type="button" key={a.label} className="toast-action" onClick={() => { dismiss(); a.run(); }}>{a.label}</button>)}
           <button type="button" className="toast-close" aria-label="Dispensar aviso" onClick={dismiss}>✕</button>
         </div>
       )}

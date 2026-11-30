@@ -42,6 +42,17 @@ describe("toast", () => {
     expect(screen.queryByText("Lançamento excluído")).toBeNull();
   });
 
+  it("a second button runs its own action and closes the toast", () => {
+    const undo = vi.fn();
+    const adjust = vi.fn();
+    render(<ToastProvider><Trigger message="Oferta escondida" opts={{ action: { label: "Desfazer", run: undo }, more: { label: "Ajustar tópico", run: adjust } }} /></ToastProvider>);
+    fire("Oferta escondida");
+    fireEvent.click(screen.getByRole("button", { name: "Ajustar tópico" }));
+    expect(adjust).toHaveBeenCalledTimes(1);
+    expect(undo).not.toHaveBeenCalled();
+    expect(screen.queryByText("Oferta escondida")).toBeNull();
+  });
+
   it("an action toast left alone goes away after 8 seconds", () => {
     render(<ToastProvider><Trigger message="Lançamento excluído" opts={{ action: { label: "Desfazer", run: vi.fn() } }} /></ToastProvider>);
     fire("Lançamento excluído");

@@ -1,7 +1,7 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { api } from "./client";
-import type { Me } from "./types";
+import type { DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
 
 // Every query of the app's data (deals, topics, sources) has a key that starts with "data", so a single
 // invalidation refreshes all of it.
@@ -81,3 +81,19 @@ export function useEvents(enabled: boolean) {
     };
   }, [enabled, qc]);
 }
+
+/** `topic` 0 means every topic. */
+export const useDeals = (topic: number, status: DealStatus) =>
+  useQuery({
+    queryKey: ["data", "deals", topic, status],
+    queryFn: () => api.get<DealsResponse>(`/deals?status=${status}${topic ? `&topic=${topic}` : ""}`),
+    placeholderData: keepPreviousData, // switching filter keeps the list (and the counter) until the new one arrives
+  });
+
+export const useTopics = () =>
+  useQuery({ queryKey: ["data", "topics"], queryFn: async () => (await api.get<{ topics: Topic[] }>("/topics")).topics, staleTime: 60_000 });
+
+export const useSources = () =>
+  useQuery({ queryKey: ["data", "sources"], queryFn: async () => (await api.get<{ sources: Source[] }>("/sources")).sources });
+
+export const useSettings = () => useQuery({ queryKey: ["data", "settings"], queryFn: () => api.get<Settings>("/settings") });

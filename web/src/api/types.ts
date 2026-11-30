@@ -9,3 +9,62 @@ export interface User {
 export interface Me {
   user: User;
 }
+
+/** A deal that matched a topic. Price 0 means unknown. */
+export interface Deal {
+  id: number;
+  title: string;
+  store: string;
+  url: string;
+  price_cents: number;
+  old_price_cents: number;
+  coupon: string;
+  first_seen_at: string;
+  sources: string[];
+  topic: { id: number; name: string };
+  hidden: boolean;
+}
+
+export interface DealsResponse {
+  deals: Deal[];
+  review_count: number;
+}
+
+export type DealStatus = "confirmed" | "review";
+
+/** What the person wants to hear about. `max_price_cents` null means no ceiling. */
+export interface TopicInput {
+  name: string;
+  path: string;
+  max_price_cents: number | null;
+  urgent: boolean;
+  paused: boolean;
+  all: string[];
+  any: string[];
+  none: string[];
+}
+
+export interface Topic extends TopicInput {
+  id: number;
+}
+
+export interface Source {
+  id: number;
+  kind: "telegram" | "promobit";
+  name: string;
+  handle: string;
+  enabled: boolean;
+  last_fetch_at: string | null;
+  last_error: string;
+  deals_30d: number;
+  exclusive_30d: number;
+}
+
+export interface Settings {
+  digest_enabled: boolean;
+  digest_hour: number;
+  review_calls_today: number;
+  review_daily_cap: number;
+  ntfy_configured: boolean;
+  digest_configured: boolean;
+}

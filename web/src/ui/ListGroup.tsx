@@ -10,8 +10,9 @@ export function ListGroup({ children, className = "" }: { children: ReactNode; c
  * One row. With `onClick` the whole row is a button (label and value form its name); without it, a plain row that can hold
  * `trailing` controls such as a Switch.
  */
-export function ListRow({ id, label, value, icon, onClick, to, chevron, trailing, disabled }: {
+export function ListRow({ id, className, label, value, icon, onClick, to, chevron, trailing, disabled }: {
   id?: string;
+  className?: string;
   label: ReactNode;
   value?: ReactNode;
   icon?: ReactNode;
@@ -22,6 +23,7 @@ export function ListRow({ id, label, value, icon, onClick, to, chevron, trailing
   trailing?: ReactNode;
   disabled?: boolean;
 }) {
+  const cls = `list-row ${className ?? ""}`.trim();
   const content = (
     <>
       {icon !== undefined && <span className="lr-icon" aria-hidden="true">{icon}</span>}
@@ -31,10 +33,10 @@ export function ListRow({ id, label, value, icon, onClick, to, chevron, trailing
       {chevron && <span className="lr-chevron" aria-hidden="true">›</span>}
     </>
   );
-  if (to) return <Link to={to} className="list-row">{content}</Link>;
-  if (!onClick) return <div className="list-row">{content}</div>;
+  if (to) return <Link to={to} className={cls}>{content}</Link>;
+  if (!onClick) return <div className={cls}>{content}</div>;
   return (
-    <button type="button" id={id} className="list-row" onClick={onClick} disabled={disabled}>
+    <button type="button" id={id} className={cls} onClick={onClick} disabled={disabled}>
       {content}
     </button>
   );
