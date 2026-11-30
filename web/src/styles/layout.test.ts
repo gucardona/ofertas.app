@@ -76,10 +76,18 @@ describe("Ofertas rows", () => {
 
 describe("long sheets", () => {
   it("the footer with the primary button sticks to the bottom of the scrolling dialog", () => {
-    expect(css).toMatch(/\.sheet-footer\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0[^}]*background:\s*var\(--paper\)/);
+    expect(css).toMatch(/\.sheet-footer\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*calc\(-20px[^}]*background:\s*var\(--paper\)/);
   });
 
   it("a term chip's remove button is 44px tall", () => {
     expect(css).toMatch(/\.chip\.term\s*\{[^}]*min-height:\s*44px/);
+  });
+});
+
+describe("the toast on a 360px phone", () => {
+  it("keeps a short message on one line and wraps the actions under it when they do not fit", () => {
+    expect(css).toMatch(/\.toast\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(css).toMatch(/\.toast-text\s*\{[^}]*min-width:\s*8em/);
+    expect(css).toMatch(/@media \(max-width: 400px\)\s*\{\s*\.toast-region\s*\{[^}]*left:\s*8px/);
   });
 });

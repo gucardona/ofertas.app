@@ -397,12 +397,14 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 /* ---------- toast: one short message after an action ---------- */
 /* on a phone it sits above the floating tab bar (16px + 58px), clear of the + button */
 .toast-region { position: fixed; left: 14px; right: 14px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 6; display: flex; justify-content: center; pointer-events: none; }
-.toast { pointer-events: auto; display: flex; align-items: center; gap: 2px; width: 100%; max-width: 440px; min-height: 52px; padding: 4px 4px 4px 16px; border-radius: var(--radius-control); background: var(--surface); color: var(--ink); box-shadow: 0 8px 28px var(--shadow), 0 0 0 1px var(--line); }
-.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.toast-action { flex: none; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--accent); font-weight: 600; }
+.toast { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; width: 100%; max-width: 440px; min-height: 52px; padding: 4px 4px 4px 16px; border-radius: var(--radius-control); background: var(--surface); color: var(--ink); box-shadow: 0 8px 28px var(--shadow), 0 0 0 1px var(--line); }
+/* a short message keeps its words on one line (8em); when the actions do not fit beside it they wrap to a second line instead of squeezing it */
+.toast-text { flex: 1 1 8em; min-width: 8em; overflow-wrap: anywhere; }
+.toast-action { flex: none; min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--accent); font-weight: 600; }
 .toast-close { flex: none; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) { .toast { animation: rise 0.18s ease-out; } }
 @media (min-width: 900px) { .toast-region { bottom: 24px; } }
+@media (max-width: 400px) { .toast-region { left: 8px; right: 8px; } }
 /* in a sheet on a phone the sheet covers the bottom, so the message goes to the top, over the scrim, never over the sheet's buttons */
 @media (max-width: 899px) { dialog .toast-region { top: calc(12px + env(safe-area-inset-top)); bottom: auto; } }
 /* a chip asking to confirm something that erases */
@@ -460,8 +462,9 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 
 /* ---------- topic sheet: term chips and the advanced block ---------- */
 /* the primary button of a long sheet: it stays at the bottom of the scrolling dialog until the form ends */
-.sheet-footer { position: sticky; bottom: 0; z-index: 1; margin: 12px -20px 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
-@media (min-width: 900px) { .sheet-footer { margin-inline: -28px; padding-inline: 28px; } }
+/* bottom is negative by the dialog's own bottom padding, so the footer sits flush with the edge and nothing scrolls visibly beneath it */
+.sheet-footer { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); z-index: 1; margin: 12px -20px 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); }
+@media (min-width: 900px) { .sheet-footer { bottom: -28px; margin-inline: -28px; padding-inline: 28px; } }
 .price-input { flex: 1; }
 .text-input { width: 100%; min-height: 44px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-control); padding: 0 12px; color: var(--ink); }
 .text-input[aria-invalid="true"], .desc-input[aria-invalid="true"] { color: var(--over); }
