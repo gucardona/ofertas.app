@@ -32,6 +32,8 @@ type Options struct {
 	Client *http.Client
 	// Exec runs the claude CLI; DefaultExec when nil.
 	Exec Exec
+	// Log receives one line per pass that calls Claude or meets the daily cap; nothing when nil.
+	Log io.Writer
 }
 
 // pair is one pending (deal, topic) decision, as the internal API returns it.
@@ -92,7 +94,12 @@ func Run(ctx context.Context, opts Options) error {
 	if err := call(ctx, opts, http.MethodGet, "/internal/pending", nil, &pending); err != nil {
 		return err
 	}
-	if len(pending.Pairs) == 0 || pending.CallsToday >= pending.DailyCap {
+	if len(pending.Pairs) == 0 {
+		return nil
+	}
+	if pending.CallsToday >= pending.DailyCap {
+		logf(opts.Log, "review: daily cap reached (%d of %d), %s wait for tomorrow",
+			pending.CallsToday, pending.DailyCap, plural(len(pending.Pairs), "pair", "pairs"))
 		return nil
 	}
 	if err := call(ctx, opts, http.MethodPost, "/internal/calls", struct{}{}, nil); err != nil {
@@ -118,10 +125,34 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	valid := filterVerdicts(got, pending.Pairs)
+	yes := 0
+	for _, v := range valid {
+		if v.Verdict == "yes" {
+			yes++
+		}
+	}
+	logf(opts.Log, "review: %s sent to Claude (call %d of %d): %d yes, %d no, %d unanswered",
+		plural(len(pending.Pairs), "pair", "pairs"), pending.CallsToday+1, pending.DailyCap,
+		yes, len(valid)-yes, len(pending.Pairs)-len(valid))
 	if len(valid) == 0 {
 		return nil
 	}
 	return call(ctx, opts, http.MethodPost, "/internal/verdicts", map[string][]verdict{"verdicts": valid}, nil)
+}
+
+// logf writes one line to w, when w is set. A failed write is ignored: the log never stops a review.
+func logf(w io.Writer, format string, args ...any) {
+	if w != nil {
+		_, _ = fmt.Fprintf(w, format+"\n", args...)
+	}
+}
+
+// plural returns n followed by one or many, as in "1 pair" and "2 pairs".
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // runClaude runs the claude CLI with the mandatory lockdown flags from a fresh empty directory, which is
