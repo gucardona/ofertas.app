@@ -136,7 +136,7 @@ func TestMailerSend(t *testing.T) {
 	var got sent
 	m := Mailer{
 		Addr: "smtp.test:587", User: "bot@test.dev", Password: "pw",
-		From: "bot@test.dev", To: "gustavo@test.dev",
+		From: "bot@test.dev",
 		SendFunc: func(addr string, a smtp.Auth, from string, to []string, msg []byte) error {
 			got = sent{addr, a, from, to, msg}
 			return nil
@@ -144,7 +144,7 @@ func TestMailerSend(t *testing.T) {
 		Now: func() time.Time { return time.Date(2026, 11, 30, 20, 0, 0, 0, time.UTC) },
 	}
 	subject := "Ofertas de hoje: 2 ofertas em 1 tópico"
-	if err := m.Send(subject, "<p>olá, ação</p>", "olá, ação"); err != nil {
+	if err := m.Send("gustavo@test.dev", subject, "<p>olá, ação</p>", "olá, ação"); err != nil {
 		t.Fatal(err)
 	}
 	if got.addr != "smtp.test:587" || got.from != "bot@test.dev" || len(got.to) != 1 || got.to[0] != "gustavo@test.dev" || got.auth == nil {
@@ -199,16 +199,20 @@ func TestMailerSendRejects(t *testing.T) {
 	tests := []struct {
 		name    string
 		m       Mailer
+		to      string
 		subject string
 	}{
-		{"newline in subject", Mailer{From: "a@b.co", To: "c@d.co", SendFunc: ok}, "x\r\nBcc: e@f.co"},
-		{"bad from", Mailer{From: "not an address", To: "c@d.co", SendFunc: ok}, "x"},
-		{"bad to", Mailer{From: "a@b.co", To: "c@d.co\r\nBcc: e@f.co", SendFunc: ok}, "x"},
+		{"newline in subject", Mailer{From: "a@b.co", SendFunc: ok}, "c@d.co", "x\r\nBcc: e@f.co"},
+		{"bad from", Mailer{From: "not an address", SendFunc: ok}, "c@d.co", "x"},
+		{"line break in to", Mailer{From: "a@b.co", SendFunc: ok}, "c@d.co\r\nBcc: e@f.co", "x"},
+		{"empty to", Mailer{From: "a@b.co", SendFunc: ok}, "", "x"},
+		{"two addresses", Mailer{From: "a@b.co", SendFunc: ok}, "c@d.co, e@f.co", "x"},
+		{"not an address", Mailer{From: "a@b.co", SendFunc: ok}, "nope", "x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tt.m.Send(tt.subject, "h", "t"); err == nil {
+			if err := tt.m.Send(tt.to, tt.subject, "h", "t"); err == nil {
 				t.Error("want error")
 			}
 		})
@@ -217,8 +221,8 @@ func TestMailerSendRejects(t *testing.T) {
 	t.Run("send error is wrapped", func(t *testing.T) {
 		t.Parallel()
 		boom := errors.New("boom")
-		m := Mailer{From: "a@b.co", To: "c@d.co", SendFunc: func(string, smtp.Auth, string, []string, []byte) error { return boom }}
-		if err := m.Send("x", "h", "t"); !errors.Is(err, boom) {
+		m := Mailer{From: "a@b.co", SendFunc: func(string, smtp.Auth, string, []string, []byte) error { return boom }}
+		if err := m.Send("c@d.co", "x", "h", "t"); !errors.Is(err, boom) {
 			t.Errorf("err = %v", err)
 		}
 	})

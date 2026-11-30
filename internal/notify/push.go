@@ -67,13 +67,11 @@ func cut(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// Ntfy publishes pushes to an ntfy server. Topic acts as a password and is
+// Ntfy publishes pushes to an ntfy server. A topic acts as a password and is
 // never logged or put in an error.
 type Ntfy struct {
 	// Server is the base URL of the ntfy server, for example https://ntfy.sh.
 	Server string
-	// Topic is the secret topic name.
-	Topic string
 	// Client is the HTTP client to use; nil means a client with a 10 second timeout.
 	Client *http.Client
 }
@@ -95,10 +93,10 @@ type ntfyMessage struct {
 	Actions []ntfyAction `json:"actions,omitempty"`
 }
 
-// Send publishes p. Errors never include the topic.
-func (n Ntfy) Send(ctx context.Context, p Push) error {
+// Send publishes p to topic. Errors never include the topic.
+func (n Ntfy) Send(ctx context.Context, topic string, p Push) error {
 	msg := ntfyMessage{
-		Topic:   n.Topic,
+		Topic:   topic,
 		Title:   p.Title,
 		Message: p.Message,
 		Click:   safeURL(p.Click),

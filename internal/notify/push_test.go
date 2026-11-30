@@ -122,8 +122,8 @@ func TestNtfySend(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		n := Ntfy{Server: srv.URL, Topic: secret, Client: srv.Client()}
-		err := n.Send(context.Background(), Push{
+		n := Ntfy{Server: srv.URL, Client: srv.Client()}
+		err := n.Send(context.Background(), secret, Push{
 			Title: "T", Message: "M", Click: "https://store.test/d", AppURL: "https://app.test/",
 		})
 		if err != nil {
@@ -154,8 +154,8 @@ func TestNtfySend(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		n := Ntfy{Server: srv.URL, Topic: secret, Client: srv.Client()}
-		if err := n.Send(context.Background(), Push{Title: "T", Message: "M", Click: "javascript:alert(1)", AppURL: "ftp://x"}); err != nil {
+		n := Ntfy{Server: srv.URL, Client: srv.Client()}
+		if err := n.Send(context.Background(), secret, Push{Title: "T", Message: "M", Click: "javascript:alert(1)", AppURL: "ftp://x"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := got["click"]; ok {
@@ -173,8 +173,8 @@ func TestNtfySend(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		n := Ntfy{Server: srv.URL, Topic: secret, Client: srv.Client()}
-		err := n.Send(context.Background(), Push{Title: "T", Message: "M"})
+		n := Ntfy{Server: srv.URL, Client: srv.Client()}
+		err := n.Send(context.Background(), secret, Push{Title: "T", Message: "M"})
 		if err == nil {
 			t.Fatal("want error")
 		}
@@ -185,8 +185,8 @@ func TestNtfySend(t *testing.T) {
 
 	t.Run("transport error never carries the topic", func(t *testing.T) {
 		t.Parallel()
-		n := Ntfy{Server: "http://127.0.0.1:1", Topic: secret}
-		err := n.Send(context.Background(), Push{Title: "T"})
+		n := Ntfy{Server: "http://127.0.0.1:1"}
+		err := n.Send(context.Background(), secret, Push{Title: "T"})
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("error = %v", err)
 		}

@@ -26,10 +26,10 @@ func TestDigestOnce(t *testing.T) {
 		{"after the hour it sends", _now.Add(9 * time.Hour), "", false, nil, 1, 1, false}, // 21:00 BRT
 		{"at the hour it sends", _now.Add(8 * time.Hour), "", false, nil, 1, 1, false},    // 20:00 BRT
 		{"before the hour it waits", _now.Add(4 * time.Hour), "", false, nil, 0, 0, false},
-		{"disabled in settings", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_enabled', '0')`, false, nil, 0, 0, false},
-		{"custom hour", _now.Add(time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_hour', '13')`, false, nil, 1, 1, false},
-		{"already sent today", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_last_sent', '2026-11-30')`, false, nil, 0, 0, false},
-		{"sent yesterday", _now.Add(8 * time.Hour), `INSERT INTO settings (key, value) VALUES ('digest_last_sent', '2026-11-29')`, false, nil, 1, 1, false},
+		{"disabled in settings", _now.Add(8 * time.Hour), `UPDATE users SET digest_enabled = 0`, false, nil, 0, 0, false},
+		{"custom hour", _now.Add(time.Hour), `UPDATE users SET digest_hour = 13`, false, nil, 1, 1, false},
+		{"already sent today", _now.Add(8 * time.Hour), `UPDATE users SET digest_last_sent = '2026-11-30'`, false, nil, 0, 0, false},
+		{"sent yesterday", _now.Add(8 * time.Hour), `UPDATE users SET digest_last_sent = '2026-11-29'`, false, nil, 1, 1, false},
 		{"hidden match is left out", _now.Add(8 * time.Hour), `UPDATE matches SET hidden_at = '2026-11-30T16:00:00Z'`, false, nil, 0, 0, false},
 		{"already in a digest", _now.Add(8 * time.Hour), `UPDATE matches SET digest_at = '2026-11-29T23:00:00Z'`, false, nil, 0, 0, false},
 		{"maybe is left out", _now.Add(8 * time.Hour), `UPDATE matches SET verdict = 'maybe'`, false, nil, 0, 0, false},
@@ -67,7 +67,7 @@ func TestDigestOnce(t *testing.T) {
 				t.Errorf("matches marked = %d, want %d", marks, tt.wantMarks)
 			}
 			if tt.wantSent == 1 {
-				if got := str(t, e.db, `SELECT value FROM settings WHERE key = 'digest_last_sent'`); got != "2026-11-30" {
+				if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`); got != "2026-11-30" {
 					t.Errorf("digest_last_sent = %q, want 2026-11-30", got)
 				}
 				if !contains(e.mail.html[0], "TV LG OLED C6", "https://ofertas.example/ajustes") {
@@ -117,7 +117,7 @@ func TestDigestOnceEmptyDoesNotConsumeTheDay(t *testing.T) {
 	if err := e.digestOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.mail.subjects) != 0 || count(t, e.db, `SELECT COUNT(*) FROM settings WHERE key = 'digest_last_sent'`) != 0 {
+	if len(e.mail.subjects) != 0 || str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`) != "" {
 		t.Error("an empty digest must send nothing and leave digest_last_sent alone")
 	}
 }
@@ -212,7 +212,7 @@ func TestDigestDayBoundaryLocal(t *testing.T) {
 	if len(e.mail.subjects) != 1 {
 		t.Fatalf("digests at 23:30 = %d, want 1", len(e.mail.subjects))
 	}
-	if got := str(t, e.db, `SELECT value FROM settings WHERE key = 'digest_last_sent'`); got != "2026-11-30" {
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`); got != "2026-11-30" {
 		t.Errorf("digest_last_sent = %q, want the local date 2026-11-30", got)
 	}
 
@@ -274,7 +274,7 @@ func TestSendTestDigest(t *testing.T) {
 		}
 		exec(t, e.db, `UPDATE matches SET hidden_at = '2026-11-30T12:00:00Z' WHERE deal_id = 1`)
 
-		if err := e.SendTestDigest(context.Background()); err != nil {
+		if err := e.SendTestDigest(context.Background(), e.userID); err != nil {
 			t.Fatal(err)
 		}
 		if len(e.mail.subjects) != 1 || !strings.HasPrefix(e.mail.subjects[0], "[Teste] Ofertas de hoje") {
@@ -286,14 +286,14 @@ func TestSendTestDigest(t *testing.T) {
 		if n := count(t, e.db, `SELECT COUNT(*) FROM matches WHERE digest_at IS NULL`); n != 0 {
 			t.Errorf("%d matches changed", n)
 		}
-		if got := str(t, e.db, `SELECT COALESCE((SELECT value FROM settings WHERE key = 'digest_last_sent'), '')`); got != "" {
+		if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`); got != "" {
 			t.Errorf("digest_last_sent = %q: a test must not use up the day's digest", got)
 		}
 	})
 	t.Run("a sample deal when there is nothing", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
-		if err := e.SendTestDigest(context.Background()); err != nil {
+		if err := e.SendTestDigest(context.Background(), e.userID); err != nil {
 			t.Fatal(err)
 		}
 		if len(e.mail.html) != 1 || !strings.Contains(e.mail.html[0], "Oferta de exemplo") {
@@ -304,7 +304,7 @@ func TestSendTestDigest(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
 		e.Mailer = nil
-		if err := e.SendTestDigest(context.Background()); !errors.Is(err, ErrNoMailer) {
+		if err := e.SendTestDigest(context.Background(), e.userID); !errors.Is(err, ErrNoMailer) {
 			t.Errorf("error = %v, want ErrNoMailer", err)
 		}
 	})
@@ -312,8 +312,159 @@ func TestSendTestDigest(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
 		e.mail.err = errors.New("smtp down")
-		if err := e.SendTestDigest(context.Background()); err == nil {
+		if err := e.SendTestDigest(context.Background(), e.userID); err == nil {
 			t.Error("want an error")
 		}
 	})
+}
+
+// digestPair gives Ana and a second user (Bia) one confirmed match each, and returns Bia's id.
+func digestPair(t *testing.T) (*env, int64) {
+	t.Helper()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "")
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
+	e.addTopic(t, "TV da Ana", false, false, 0, "oled")
+	e.addTopicFor(t, bia, "TV da Bia", false, false, 0, "oled")
+	e.addTopicFor(t, 0, "TV sem dono", false, false, 0, "oled")
+	e.run(t)
+	return e, bia
+}
+
+// TestDigestOncePerUser checks that each user gets only their own matches, at their own hour, at their own
+// address, and that the day is kept per user.
+func TestDigestOncePerUser(t *testing.T) {
+	t.Parallel()
+	e, bia := digestPair(t)
+	exec(t, e.db, `UPDATE users SET digest_hour = 20 WHERE id = 1`)
+	exec(t, e.db, `UPDATE users SET digest_hour = 13, digest_to = 'compras@example.com' WHERE id = ?`, bia)
+
+	now := _now.Add(time.Hour) // 13:00 BRT: Bia's hour, not Ana's
+	e.Now = func() time.Time { return now }
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.tos) != 1 || e.mail.tos[0] != "compras@example.com" {
+		t.Fatalf("recipients = %q, want only Bia's digest_to", e.mail.tos)
+	}
+	if !contains(e.mail.html[0], "TV LG OLED C6") || contains(e.mail.html[0], "TV da Ana") {
+		t.Errorf("Bia's digest shows the wrong topics:\n%s", e.mail.html[0])
+	}
+	if !contains(e.mail.html[0], "TV da Bia") || contains(e.mail.html[0], "sem dono") {
+		t.Errorf("Bia's digest must hold her topic only:\n%s", e.mail.html[0])
+	}
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`); got != "" {
+		t.Errorf("Ana's digest_last_sent = %q, want empty", got)
+	}
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = ?`, bia); got != "2026-11-30" {
+		t.Errorf("Bia's digest_last_sent = %q, want 2026-11-30", got)
+	}
+
+	now = _now.Add(8 * time.Hour) // 20:00 BRT: Ana's hour; Bia already had her day
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.tos) != 2 || e.mail.tos[1] != "ana@example.com" {
+		t.Fatalf("recipients = %q, want Ana's account e-mail second", e.mail.tos)
+	}
+	if !contains(e.mail.html[1], "TV da Ana") || contains(e.mail.html[1], "TV da Bia") {
+		t.Errorf("Ana's digest shows the wrong topics:\n%s", e.mail.html[1])
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		WHERE t.name = 'TV sem dono' AND m.digest_at IS NOT NULL`); n != 0 {
+		t.Errorf("a topic without an owner went into a digest")
+	}
+}
+
+// TestDigestOnceRejectedAddressDoesNotBlockOthers checks that one address the mailer refuses leaves that user's day
+// open for a retry and does not stop the other user's digest.
+func TestDigestOnceRejectedAddressDoesNotBlockOthers(t *testing.T) {
+	t.Parallel()
+	e, bia := digestPair(t)
+	exec(t, e.db, `UPDATE users SET digest_to = 'ruim@example.com' WHERE id = 1`)
+	e.mail.rejectTo = map[string]bool{"ruim@example.com": true}
+	e.Now = func() time.Time { return _now.Add(8 * time.Hour) }
+
+	err := e.digestOnce(context.Background())
+	if err == nil {
+		t.Fatal("digestOnce error = nil, want the rejected address reported")
+	}
+	if strings.Contains(err.Error(), "ruim@example.com") {
+		t.Errorf("the error shows the address: %v", err)
+	}
+	if len(e.mail.tos) != 1 || e.mail.tos[0] != "bia@example.com" {
+		t.Fatalf("recipients = %q, want Bia's digest only", e.mail.tos)
+	}
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = 1`); got != "" {
+		t.Errorf("Ana's digest_last_sent = %q, want empty so it can retry", got)
+	}
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = ?`, bia); got != "2026-11-30" {
+		t.Errorf("Bia's digest_last_sent = %q, want 2026-11-30", got)
+	}
+}
+
+// TestDigestLoopRetryIsPerUser checks that the 15 minute wait after a failed send applies to that user alone.
+func TestDigestLoopRetryIsPerUser(t *testing.T) {
+	t.Parallel()
+	e, _ := digestPair(t)
+	exec(t, e.db, `UPDATE users SET digest_to = 'ruim@example.com' WHERE id = 1`)
+	e.mail.rejectTo = map[string]bool{"ruim@example.com": true}
+	clock := _now.Add(8 * time.Hour)
+	e.Now = func() time.Time { return clock }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ticks := 0
+	e.After = func(d time.Duration) <-chan time.Time {
+		ticks++
+		clock = clock.Add(d)
+		if ticks == 5 {
+			cancel()
+		}
+		c := make(chan time.Time, 1)
+		c <- clock
+		return c
+	}
+	done := make(chan struct{})
+	go func() { e.DigestLoop(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("DigestLoop did not stop")
+	}
+	var toBia int
+	for _, to := range e.mail.tos {
+		if to == "bia@example.com" {
+			toBia++
+		}
+	}
+	// attempts = Ana's failed one (once in five minutes) plus Bia's accepted one
+	if toBia != 1 || e.mail.attempts != 2 {
+		t.Errorf("Bia's digests = %d, attempts = %d, want 1 and 2", toBia, e.mail.attempts)
+	}
+}
+
+// TestSendTestDigestUsesTheCallersMatches checks that the test digest holds only the caller's matches and goes to
+// the caller's address.
+func TestSendTestDigestUsesTheCallersMatches(t *testing.T) {
+	t.Parallel()
+	e, bia := digestPair(t)
+	exec(t, e.db, `UPDATE users SET digest_to = 'compras@example.com' WHERE id = ?`, bia)
+	if err := e.SendTestDigest(context.Background(), bia); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.tos) != 1 || e.mail.tos[0] != "compras@example.com" {
+		t.Fatalf("recipients = %q", e.mail.tos)
+	}
+	if !contains(e.mail.html[0], "TV da Bia") || contains(e.mail.html[0], "TV da Ana") {
+		t.Errorf("test digest of Bia:\n%s", e.mail.html[0])
+	}
+	// a user with no matches gets the sample, never somebody else's deals
+	cid := e.addUser(t, "Cid", "cid@example.com", "")
+	if err := e.SendTestDigest(context.Background(), cid); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.mail.tos[1]; got != "cid@example.com" || !contains(e.mail.html[1], "Oferta de exemplo") || contains(e.mail.html[1], "TV da") {
+		t.Errorf("Cid's test digest: to %q\n%s", got, e.mail.html[1])
+	}
 }

@@ -83,8 +83,8 @@ func talk(f *fakeSMTP, c net.Conn) {
 func TestMailerSendOverSMTP(t *testing.T) {
 	t.Parallel()
 	f := startFakeSMTP(t, talk)
-	m := Mailer{Addr: f.addr, From: "bot@test.dev", To: "gustavo@test.dev"}
-	if err := m.Send("Assunto", "<p>oi</p>", "oi"); err != nil {
+	m := Mailer{Addr: f.addr, From: "bot@test.dev"}
+	if err := m.Send("gustavo@test.dev", "Assunto", "<p>oi</p>", "oi"); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
@@ -105,9 +105,9 @@ func TestMailerSendTimesOutOnAStalledServer(t *testing.T) {
 		_, _ = c.Write([]byte("220 fake ready\r\n"))
 		<-release // never answers EHLO
 	})
-	m := Mailer{Addr: f.addr, From: "bot@test.dev", To: "gustavo@test.dev", Deadline: 200 * time.Millisecond}
+	m := Mailer{Addr: f.addr, From: "bot@test.dev", Deadline: 200 * time.Millisecond}
 	start := time.Now()
-	if err := m.Send("x", "h", "t"); err == nil {
+	if err := m.Send("gustavo@test.dev", "x", "h", "t"); err == nil {
 		t.Fatal("want a timeout error")
 	}
 	if d := time.Since(start); d > 5*time.Second {
@@ -123,8 +123,8 @@ func TestMailerSendDialFailure(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close() // nothing listens here any more
-	m := Mailer{Addr: addr, From: "bot@test.dev", To: "gustavo@test.dev", DialTimeout: time.Second}
-	if err := m.Send("x", "h", "t"); err == nil {
+	m := Mailer{Addr: addr, From: "bot@test.dev", DialTimeout: time.Second}
+	if err := m.Send("gustavo@test.dev", "x", "h", "t"); err == nil {
 		t.Fatal("want a dial error")
 	}
 }
@@ -133,11 +133,11 @@ func TestMailerRefusesPasswordOverPlainConnectionToRemoteHost(t *testing.T) {
 	t.Parallel()
 	f := startFakeSMTP(t, talk)
 	m := Mailer{
-		Addr: "smtp.remote.example:587", User: "bot", Password: "pw", From: "bot@test.dev", To: "g@test.dev",
+		Addr: "smtp.remote.example:587", User: "bot", Password: "pw", From: "bot@test.dev",
 		// The name looks remote but the connection goes to the fake server on the loopback interface.
 		dial: func(d *net.Dialer, _, _ string) (net.Conn, error) { return d.Dial("tcp", f.addr) },
 	}
-	err := m.Send("x", "h", "t")
+	err := m.Send("gustavo@test.dev", "x", "h", "t")
 	if err == nil || !strings.Contains(err.Error(), "unencrypted") {
 		t.Errorf("err = %v, want a refusal to send the password unencrypted", err)
 	}
@@ -153,8 +153,8 @@ func TestMailerRefusesPasswordOverPlainConnectionToRemoteHost(t *testing.T) {
 func TestMailerAuthenticatesOnLoopback(t *testing.T) {
 	t.Parallel()
 	f := startFakeSMTP(t, talk)
-	m := Mailer{Addr: f.addr, User: "bot", Password: "pw", From: "bot@test.dev", To: "g@test.dev"}
-	if err := m.Send("x", "h", "t"); err != nil {
+	m := Mailer{Addr: f.addr, User: "bot", Password: "pw", From: "bot@test.dev"}
+	if err := m.Send("gustavo@test.dev", "x", "h", "t"); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()

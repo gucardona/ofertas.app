@@ -59,21 +59,28 @@ func (f fakeResolver) Resolve(_ context.Context, rawURL string) (string, error) 
 	return "", errors.New("unresolved")
 }
 
-// fakePusher records the pushes it receives.
+// fakePusher records the pushes it receives and the topic each one went to.
 type fakePusher struct {
 	mu     sync.Mutex
 	pushes []notify.Push
+	topics []string
 	err    error
+	// failTopics makes the sends to these topics fail with err, or with a generic error when err is nil.
+	failTopics map[string]bool
 }
 
-// Send records p, or fails when err is set.
-func (f *fakePusher) Send(_ context.Context, p notify.Push) error {
+// Send records p and its topic, or fails when err is set or the topic is in failTopics.
+func (f *fakePusher) Send(_ context.Context, topic string, p notify.Push) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
+	if f.failTopics[topic] {
+		return errors.New("push refused")
+	}
 	f.pushes = append(f.pushes, p)
+	f.topics = append(f.topics, topic)
 	return nil
 }
 
@@ -91,18 +98,25 @@ func (f *fakePusher) titles() []string {
 // fakeMailer records the digests it receives.
 type fakeMailer struct {
 	attempts int
+	tos      []string
 	subjects []string
 	html     []string
 	text     []string
 	err      error
+	// rejectTo makes the sends to these recipients fail.
+	rejectTo map[string]bool
 }
 
-// Send records the message, or fails when err is set.
-func (f *fakeMailer) Send(subject, htmlBody, textBody string) error {
+// Send records the message and its recipient, or fails when err is set or to is in rejectTo.
+func (f *fakeMailer) Send(to, subject, htmlBody, textBody string) error {
 	f.attempts++
 	if f.err != nil {
 		return f.err
 	}
+	if f.rejectTo[to] {
+		return errors.New("recipient rejected: " + to)
+	}
+	f.tos = append(f.tos, to)
 	f.subjects = append(f.subjects, subject)
 	f.html = append(f.html, htmlBody)
 	f.text = append(f.text, textBody)
@@ -129,7 +143,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = d.Close() })
 	e := &env{db: d, sources: map[string]*fakeSource{}, push: &fakePusher{}, mail: &fakeMailer{}}
 	exec(t, d, `UPDATE sources SET enabled = 0`)
-	exec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'Ana', 'ana@example.com', 'x')`)
+	exec(t, d, `INSERT INTO users (id, name, email, password_hash, push_topic) VALUES (1, 'Ana', 'ana@example.com', 'x', 'topic-ana')`)
 	e.userID = 1
 	e.Radar = &Radar{
 		DB: d,
@@ -161,12 +175,37 @@ func (e *env) addSource(t *testing.T, handle string, posts ...source.Post) *fake
 // addTopic inserts a topic with an "all" term list and returns its id.
 func (e *env) addTopic(t *testing.T, name string, urgent, paused bool, maxPrice int64, all ...string) int64 {
 	t.Helper()
+	return e.addTopicFor(t, e.userID, name, urgent, paused, maxPrice, all...)
+}
+
+// addUser inserts another account; pushTopic "" means none. It returns the account id.
+func (e *env) addUser(t *testing.T, name, email, pushTopic string) int64 {
+	t.Helper()
+	var topic any
+	if pushTopic != "" {
+		topic = pushTopic
+	}
+	res, err := e.db.Exec(`INSERT INTO users (name, email, password_hash, push_topic) VALUES (?, ?, 'x', ?)`, name, email, topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+// addTopicFor is addTopic for the given owner; owner 0 leaves user_id NULL.
+func (e *env) addTopicFor(t *testing.T, owner int64, name string, urgent, paused bool, maxPrice int64, all ...string) int64 {
+	t.Helper()
+	var user any
+	if owner != 0 {
+		user = owner
+	}
 	var ceiling any
 	if maxPrice > 0 {
 		ceiling = maxPrice
 	}
 	res, err := e.db.Exec(`INSERT INTO topics (name, max_price_cents, urgent, paused, user_id) VALUES (?, ?, ?, ?, ?)`,
-		name, ceiling, urgent, paused, e.userID)
+		name, ceiling, urgent, paused, user)
 	if err != nil {
 		t.Fatal(err)
 	}

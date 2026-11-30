@@ -53,7 +53,7 @@ func main() {
 }
 
 // newRadar builds the radar the API and the background jobs share. Pushes and the digest are off when ntfy or
-// SMTP are not configured.
+// SMTP are not configured; each account has its own push topic and digest address.
 func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 	r := &radar.Radar{
 		DB:       d,
@@ -62,11 +62,11 @@ func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 		Now:      time.Now,
 		Log:      log,
 	}
-	if cfg.NtfyTopic != "" {
-		r.Ntfy = notify.Ntfy{Server: cfg.NtfyServer, Topic: cfg.NtfyTopic}
+	if cfg.NtfyServer != "" {
+		r.Ntfy = notify.Ntfy{Server: cfg.NtfyServer}
 	}
 	if cfg.DigestEnabled() {
-		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.DigestFrom, To: cfg.DigestTo}
+		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.DigestFrom}
 	}
 	return r
 }

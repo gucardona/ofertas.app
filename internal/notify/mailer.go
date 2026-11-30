@@ -36,7 +36,6 @@ type Mailer struct {
 	User     string
 	Password string
 	From     string
-	To       string
 	// SendFunc delivers the message; nil means the built-in sender with the timeouts below.
 	SendFunc SendFunc
 	// DialTimeout limits connecting to the server; zero means 10 seconds.
@@ -50,8 +49,9 @@ type Mailer struct {
 }
 
 // Send delivers a multipart/alternative message with a plain-text part and an
-// HTML part. The subject, From and To must be free of line breaks.
-func (m Mailer) Send(subject, htmlBody, textBody string) error {
+// HTML part to the single address to. The subject, From and to must be free of
+// line breaks; to is checked on every call.
+func (m Mailer) Send(to, subject, htmlBody, textBody string) error {
 	if strings.ContainsAny(subject, "\r\n") {
 		return errors.New("notify: subject contains a line break")
 	}
@@ -59,16 +59,16 @@ func (m Mailer) Send(subject, htmlBody, textBody string) error {
 	if err != nil {
 		return fmt.Errorf("notify: from address: %w", err)
 	}
-	to, err := parseAddress(m.To)
+	rcpt, err := parseAddress(to)
 	if err != nil {
-		return fmt.Errorf("notify: to address: %w", err)
+		return errors.New("notify: invalid recipient address")
 	}
 
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
 	}
-	msg, err := buildMessage(from, to, subject, htmlBody, textBody, now())
+	msg, err := buildMessage(from, rcpt, subject, htmlBody, textBody, now())
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (m Mailer) Send(subject, htmlBody, textBody string) error {
 	if m.SendFunc != nil {
 		send = m.SendFunc
 	}
-	if err := send(m.Addr, auth, from.Address, []string{to.Address}, msg); err != nil {
+	if err := send(m.Addr, auth, from.Address, []string{rcpt.Address}, msg); err != nil {
 		return fmt.Errorf("notify: send digest: %w", err)
 	}
 	return nil

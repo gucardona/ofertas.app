@@ -62,7 +62,7 @@ func at(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
 // seed adds an urgent topic with terms and n deals, each with a "maybe" match created one minute after the
 // previous one.
 func seed(app *apitest.App, n int) {
-	app.Exec(`INSERT INTO users (id, name, email, password_hash) VALUES (9001, 'Dono', 'dono@example.com', 'x')`)
+	app.Exec(`INSERT INTO users (id, name, email, password_hash, push_topic) VALUES (9001, 'Dono', 'dono@example.com', 'x', 'topic-dono')`)
 	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent, user_id) VALUES (1, 'TV LG C6', 600000, 1, 9001)`)
 	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES
 		(1, 'all', 'oled'), (1, 'all', 'c6'), (1, 'any', '55'), (1, 'any', '65'), (1, 'none', 'nanocell')`)
@@ -264,6 +264,9 @@ func TestVerdictYesPushesForAnUrgentTopic(t *testing.T) {
 	pushes := app.Pushes().All()
 	if len(pushes) != 1 || pushes[0].Title != "TV LG OLED 1 · R$ 5.000,00" {
 		t.Fatalf("pushes = %+v", pushes)
+	}
+	if got := app.Pushes().Topics(); len(got) != 1 || got[0] != "topic-dono" {
+		t.Errorf("push topics = %q, want the owner's", got)
 	}
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 1 AND notified_at IS NOT NULL`); n != 1 {
 		t.Error("the pushed match was not marked notified")
