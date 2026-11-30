@@ -85,6 +85,9 @@ func Match(t Topic, title string, price int64) Verdict {
 		}
 	}
 	if !allOK && 2*allHit >= len(all) {
+		if t.MaxPrice > 0 && price > t.MaxPrice {
+			return No // a price over the ceiling rules the deal out whatever Claude might think of the title
+		}
 		return Maybe
 	}
 	return No
