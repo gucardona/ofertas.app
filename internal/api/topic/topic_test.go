@@ -188,5 +188,30 @@ func TestSaveRematchesRecentDeals(t *testing.T) {
 	}
 }
 
+func TestSaveResetsClaudeVerdicts(t *testing.T) {
+	app, ana := newApp(t)
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
+		(1, 'a', 'TV LG OLED C6 55', 'Amazon', 'https://a.example/1', NULL, ?)`, httpx.Stamp(now.Add(-time.Hour)))
+	var created topicBody
+	body := map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}
+	ana.Do("POST", "/api/topics", body, 201, &created)
+	if v := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'maybe' AND decided_by = 'rules'`); v != 1 {
+		t.Fatalf("%d rules maybe matches after create, want 1", v)
+	}
+	app.Exec(`UPDATE matches SET verdict = 'yes', decided_by = 'claude', review_issued_at = ?`, httpx.Stamp(now.Add(-time.Minute)))
+
+	body["max_price_cents"] = 500000
+	ana.Do("PUT", "/api/topics/"+itoa(created.ID), body, 200, nil)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE decided_by = 'claude'`); n != 0 {
+		t.Errorf("%d matches still decided by claude after the topic was saved", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE review_issued_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d matches still carry an issue time", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'maybe' AND decided_by = 'rules'`); n != 1 {
+		t.Errorf("the rules verdict was not recomputed: %d maybe matches", n)
+	}
+}
+
 // itoa formats n for a URL.
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
