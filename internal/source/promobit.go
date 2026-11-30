@@ -20,6 +20,9 @@ const (
 	// promobitOfferBase is where a Promobit offer page lives.
 	promobitOfferBase = "https://www.promobit.com.br/oferta/"
 
+	// promobitImageBase is where Promobit serves offer photos, at 180 pixels.
+	promobitImageBase = "https://i.promobit.com.br/180/"
+
 	// promobitTimeLayout is how Promobit writes offerPublished, with an offset
 	// that has no colon.
 	promobitTimeLayout = "2006-01-02T15:04:05-0700"
@@ -92,6 +95,7 @@ type promobitOffer struct {
 	Coupon    *string `json:"offerCoupon"`
 	Store     string  `json:"storeName"`
 	Published string  `json:"offerPublished"`
+	Photo     string  `json:"offerPhoto"`
 }
 
 // promobitData is the shape of the __NEXT_DATA__ document up to the offers.
@@ -167,6 +171,9 @@ func (o promobitOffer) post() Post {
 		Title:  o.Title,
 		URL:    promobitOfferBase + o.Slug + "/",
 		Store:  o.Store,
+	}
+	if o.Photo != "" && !strings.Contains(o.Photo, "..") {
+		p.Image = ImageURL(promobitImageBase + strings.TrimPrefix(o.Photo, "/"))
 	}
 	if o.Coupon != nil {
 		p.Coupon = *o.Coupon

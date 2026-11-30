@@ -19,6 +19,10 @@ type Deal struct {
 	PriceCents    int64
 	OldPriceCents int64
 	Coupon        string
+	// ImageURL is the product photo; empty when none. Only https URLs are rendered.
+	ImageURL string
+	// Source is the name of the source that first posted the deal; empty when unknown.
+	Source string
 }
 
 // Topic is the part of a topic that notifications show. MaxPriceCents is zero

@@ -308,7 +308,7 @@ func TestTelegramFixtures(t *testing.T) {
 				t.Fatalf("post %s not found in %v", tt.wantID, ids(posts))
 			}
 			want := tt.want
-			want.PostID, want.Text, want.Store = got.PostID, got.Text, ""
+			want.PostID, want.Text, want.Store, want.Image = got.PostID, got.Text, "", got.Image // images: TestTelegramPostImage
 			if *got != want {
 				t.Errorf("post = %+v\nwant   %+v", *got, want)
 			}

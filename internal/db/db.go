@@ -51,8 +51,11 @@ var _migration0002 string
 //go:embed migrations/0003_match_manual.sql
 var _migration0003 string
 
+//go:embed migrations/0004_deal_image.sql
+var _migration0004 string
+
 // _migrations[i] takes the database from version baseVersion+i to baseVersion+i+1. Only append to it.
-var _migrations = []string{_migration0002, _migration0003}
+var _migrations = []string{_migration0002, _migration0003, _migration0004}
 
 // latestVersion is the schema version after every migration has run.
 func latestVersion() int { return baseVersion + len(_migrations) }
