@@ -116,6 +116,7 @@ type env struct {
 	sources map[string]*fakeSource
 	push    *fakePusher
 	mail    *fakeMailer
+	userID  int64 // the account that owns every topic addTopic makes
 }
 
 // newEnv opens a fresh database and returns a Radar with fake collaborators and the frozen clock.
@@ -128,6 +129,8 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = d.Close() })
 	e := &env{db: d, sources: map[string]*fakeSource{}, push: &fakePusher{}, mail: &fakeMailer{}}
 	exec(t, d, `UPDATE sources SET enabled = 0`)
+	exec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'Ana', 'ana@example.com', 'x')`)
+	e.userID = 1
 	e.Radar = &Radar{
 		DB: d,
 		NewSource: func(s SourceRow) source.Source {
@@ -162,8 +165,8 @@ func (e *env) addTopic(t *testing.T, name string, urgent, paused bool, maxPrice 
 	if maxPrice > 0 {
 		ceiling = maxPrice
 	}
-	res, err := e.db.Exec(`INSERT INTO topics (name, max_price_cents, urgent, paused) VALUES (?, ?, ?, ?)`,
-		name, ceiling, urgent, paused)
+	res, err := e.db.Exec(`INSERT INTO topics (name, max_price_cents, urgent, paused, user_id) VALUES (?, ?, ?, ?, ?)`,
+		name, ceiling, urgent, paused, e.userID)
 	if err != nil {
 		t.Fatal(err)
 	}

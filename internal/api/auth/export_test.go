@@ -26,3 +26,11 @@ var ModeFor = modeFor
 
 // ClientIP exposes clientIP to the tests.
 func ClientIP(r *http.Request) string { return clientIP(r) }
+
+// SetInviteGenerator replaces how CreateInvite draws a code and returns the previous one, so a test can force a
+// collision.
+func SetInviteGenerator(f func() (string, error)) func() (string, error) {
+	old := inviteGenerator
+	inviteGenerator = f
+	return old
+}

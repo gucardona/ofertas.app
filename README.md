@@ -59,7 +59,6 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_TZ` | `America/Sao_Paulo` | time zone that decides "today" and the digest hour |
 | `OFERTAS_COOKIE_SECURE` | `true` | `false` only for local development over http |
 | `OFERTAS_DEV` | `false` | allows CORS from `localhost:5173` |
-| `OFERTAS_INVITE_CODE` | empty | a fixed sign-up code accepted after the first account (at least 8 characters). Optional: the usual way is single-use codes from `ofertas invite [duration]` (on the server, `sudo ofertas-invite`, after installing the script as root: see `docs/ops/vdi-setup.md`). With neither, sign-up closes after the first user |
 | `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | where the internal listener binds. It serves `ofertas review` and is never proxied. The host must be `127.0.0.1`, `::1` or `localhost` |
 | `OFERTAS_INTERNAL_TOKEN` | empty | bearer token of the internal listener, at least 32 characters. Empty turns the listener off |
 | `OFERTAS_POLL_INTERVAL` | `5m` | how often the sources are fetched (a Go duration, at least `1m`) |
@@ -68,10 +67,10 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_PUBLIC_URL` | empty | the public address of the app, such as `https://ofertas.example`. Used for the "Abrir no app" button of the pushes and the footer of the digest. Empty leaves those links out |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | ntfy server that receives the pushes. Must be an `https` URL |
 | `OFERTAS_NTFY_TOPIC` | empty | ntfy topic, at least 32 characters, random: it works as a password. Empty turns pushes off |
-| `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS |
+| `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS. The three `OFERTAS_SMTP_*` settings are all set or all empty; empty turns the digest off |
 | `OFERTAS_SMTP_USER` | empty | SMTP user, which is also the sender |
 | `OFERTAS_SMTP_PASSWORD` | empty | SMTP password (an app password of a mailbox made only for this app) |
-| `OFERTAS_DIGEST_TO` | empty | where the digest goes. The four `OFERTAS_SMTP_*` and `OFERTAS_DIGEST_TO` settings are all set or all empty; empty turns the digest off |
+| `OFERTAS_DIGEST_TO` | empty | optional: the digest address given to the first account, once, at start (each person can change it in Ajustes; empty means the account e-mail). Only valid with the `OFERTAS_SMTP_*` settings |
 | `OFERTAS_DIGEST_FROM` | the SMTP user | sender of the digest, such as `Ofertas <ofertas@example.com>`. Needed when the SMTP user is not an address (Resend's is `resend`) |
 
 ## Tests

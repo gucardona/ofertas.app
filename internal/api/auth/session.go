@@ -99,14 +99,15 @@ func (s *Handler) logout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// me returns the signed-in user.
+// me returns the signed-in user and whether they are the administrator.
 func (s *Handler) me(w http.ResponseWriter, r *http.Request) error {
 	var u userDTO
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT id, name, email FROM users WHERE id = ?`,
-		httpx.UserIDFrom(r.Context())).Scan(&u.ID, &u.Name, &u.Email); err != nil {
+	var isAdmin bool
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT id, name, email, is_admin FROM users WHERE id = ?`,
+		httpx.UserIDFrom(r.Context())).Scan(&u.ID, &u.Name, &u.Email, &isAdmin); err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"user": u})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"user": u, "is_admin": isAdmin})
 	return nil
 }
 

@@ -47,7 +47,7 @@ Scraped HTML, deal text and redirect targets. Controls:
 **Authorization**
 
 - Every data route goes through `RequireUser`. The app is personal: there are no wallets or roles.
-- Sign-up closes after the first user unless there is an invite code. Codes are single-use and stored hashed.
+- Sign-up closes after the first user unless there is an invite code. Codes are single-use and stored hashed. A fixed reusable code in the environment (`OFERTAS_INVITE_CODE`) is not accepted: the server refuses to start with it.
 
 **Data**
 

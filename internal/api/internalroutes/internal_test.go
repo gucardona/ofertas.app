@@ -62,7 +62,8 @@ func at(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
 // seed adds an urgent topic with terms and n deals, each with a "maybe" match created one minute after the
 // previous one.
 func seed(app *apitest.App, n int) {
-	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent) VALUES (1, 'TV LG C6', 600000, 1)`)
+	app.Exec(`INSERT INTO users (id, name, email, password_hash) VALUES (9001, 'Dono', 'dono@example.com', 'x')`)
+	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent, user_id) VALUES (1, 'TV LG C6', 600000, 1, 9001)`)
 	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES
 		(1, 'all', 'oled'), (1, 'all', 'c6'), (1, 'any', '55'), (1, 'any', '65'), (1, 'none', 'nanocell')`)
 	for i := 1; i <= n; i++ {

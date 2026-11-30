@@ -34,9 +34,6 @@ import (
 	"ofertas/internal/testutil"
 )
 
-// Invite is the invite code every test app is configured with.
-const Invite = "test-invite-code"
-
 // InternalToken is the token of the internal listener every test app is configured with.
 const InternalToken = "test-internal-token-0123456789abcdef"
 
@@ -151,7 +148,7 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 		t.Fatal(err)
 	}
 	loc, _ := time.LoadLocation("America/Sao_Paulo")
-	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3, InviteCode: Invite,
+	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3,
 		InternalToken: InternalToken, NtfyTopic: ntfyTopic, ReviewDailyCap: 60}
 	if tweak != nil {
 		tweak(&cfg)
@@ -260,12 +257,34 @@ func (j serverClockJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.CookieJar.SetCookies(u, cookies)
 }
 
-// Register creates a user and keeps the session cookie.
+// NewInvite stores a single-use invite code valid for an hour and returns it.
+func (a *App) NewInvite() string {
+	a.t.Helper()
+	code, _, err := auth.CreateInvite(context.Background(), a.s.DB, a.s.Now(), time.Hour)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return code
+}
+
+// Register creates a user and keeps the session cookie. The first user signs up with no code and becomes the
+// administrator; every later one gets a fresh single-use invite, as in production.
 func (a *App) Register(name, email string) *Client {
 	a.t.Helper()
+	body := map[string]string{"name": name, "email": email, "password": "senha-segura"}
+	if CountRows(a.t, a, `SELECT COUNT(*) FROM users`) > 0 {
+		body["inviteCode"] = a.NewInvite()
+	}
 	c := a.Anon()
-	c.Do("POST", "/api/auth/register", map[string]string{"name": name, "email": email, "password": "senha-segura", "inviteCode": Invite}, 201, &c.User)
+	c.Do("POST", "/api/auth/register", body, 201, &c.User)
 	return c
+}
+
+// SecondUser registers another account through a single-use invite and returns its client. Call it after the
+// first account exists, so the second one is a plain, invited user and not the administrator.
+func (a *App) SecondUser() *Client {
+	a.t.Helper()
+	return a.Register("Segunda Pessoa", "segunda@example.com")
 }
 
 // DoRaw makes the request and returns the status without asserting it; out (if not nil) receives the JSON body.

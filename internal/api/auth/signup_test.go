@@ -1,14 +1,19 @@
 package auth_test
 
 import (
+	"encoding/base64"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
 	"ofertas/internal/api/apitest"
 	"ofertas/internal/api/auth"
 	"ofertas/internal/api/httpx"
-	"ofertas/internal/config"
 )
 
 func TestRegistrationMode(t *testing.T) {
@@ -59,19 +64,17 @@ func registrationModeOf(t *testing.T, app *apitest.App) string {
 }
 
 func TestRegistrationEndpointReportsTheMode(t *testing.T) {
-	app := apitest.New(t) // a code is configured
+	app := apitest.New(t)
 	if m := registrationModeOf(t, app); m != "open" {
 		t.Fatalf("fresh database: mode %q, want open", m)
 	}
 	app.Register("Ana", "ana@example.com")
-	if m := registrationModeOf(t, app); m != "code" {
-		t.Fatalf("after the first user: mode %q, want code", m)
+	if m := registrationModeOf(t, app); m != "closed" {
+		t.Fatalf("after the first user, with no invite: mode %q, want closed", m)
 	}
-
-	noCode := apitest.NewWith(t, func(c *config.Config) { c.InviteCode = "" })
-	noCode.Register("Ana", "ana@example.com")
-	if m := registrationModeOf(t, noCode); m != "closed" {
-		t.Fatalf("no code configured: mode %q, want closed", m)
+	app.NewInvite()
+	if m := registrationModeOf(t, app); m != "code" {
+		t.Fatalf("with a valid invite: mode %q, want code", m)
 	}
 }
 
@@ -86,6 +89,7 @@ func TestLaterAccountsNeedTheInviteCode(t *testing.T) {
 	app := apitest.New(t)
 	app.Register("Ana", "ana@example.com")
 
+	code := app.NewInvite()
 	missing, missingErr := signUp(app, "bia@example.com", "")
 	wrong, wrongErr := signUp(app, "bia@example.com", "not-the-right-code")
 	if missing != http.StatusForbidden || wrong != http.StatusForbidden {
@@ -94,17 +98,17 @@ func TestLaterAccountsNeedTheInviteCode(t *testing.T) {
 	if missingErr.Message != wrongErr.Message || missingErr.Code != "forbidden" {
 		t.Errorf("a wrong and a missing code must look the same: %+v vs %+v", missingErr, wrongErr)
 	}
-	if status, _ := signUp(app, "bia@example.com", apitest.Invite); status != http.StatusCreated {
-		t.Fatalf("right code: status %d, want 201", status)
-	}
-	// the rest of the validation still runs behind the gate
-	if status, _ := signUp(app, "bia@example.com", apitest.Invite); status != http.StatusConflict {
+	// the rest of the validation still runs behind the gate, and a refused sign-up does not use the code up
+	if status, _ := signUp(app, "ana@example.com", code); status != http.StatusConflict {
 		t.Fatalf("duplicate email with the right code: status %d, want 409", status)
+	}
+	if status, _ := signUp(app, "bia@example.com", code); status != http.StatusCreated {
+		t.Fatalf("right code: status %d, want 201", status)
 	}
 }
 
 func TestSignupIsClosedWithoutACode(t *testing.T) {
-	app := apitest.NewWith(t, func(c *config.Config) { c.InviteCode = "" })
+	app := apitest.New(t)
 	app.Register("Ana", "ana@example.com")
 	if status, _ := signUp(app, "bia@example.com", "anything-at-all"); status != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", status)
@@ -112,7 +116,7 @@ func TestSignupIsClosedWithoutACode(t *testing.T) {
 }
 
 func TestOnlyOneFirstAccountWhenTwoSignUpAtOnce(t *testing.T) {
-	app := apitest.NewWith(t, func(c *config.Config) { c.InviteCode = "" })
+	app := apitest.New(t)
 	statuses := make([]int, 2)
 	var wg sync.WaitGroup
 	for i := range statuses {
@@ -143,13 +147,90 @@ func TestOnlyOneFirstAccountWhenTwoSignUpAtOnce(t *testing.T) {
 func TestSignupAttemptsAreRateLimited(t *testing.T) {
 	app := apitest.New(t)
 	app.Register("Ana", "ana@example.com")
+	code := app.NewInvite()
 	// Ana's own sign-up counted as the first of the 10 allowed attempts
 	for i := 0; i < 9; i++ {
 		if status, _ := signUp(app, "x@example.com", "wrong-code-12345"); status != http.StatusForbidden {
 			t.Fatalf("attempt %d: status %d, want 403", i+1, status)
 		}
 	}
-	if status, _ := signUp(app, "x@example.com", apitest.Invite); status != http.StatusTooManyRequests {
+	if status, _ := signUp(app, "x@example.com", code); status != http.StatusTooManyRequests {
 		t.Fatalf("10th failed attempt: status %d, want 429 even with the right code", status)
+	}
+}
+
+// adminOf reads users.is_admin and push_topic of the account with the e-mail.
+func adminOf(t *testing.T, app *apitest.App, email string) (isAdmin bool, pushTopic string) {
+	t.Helper()
+	var topic *string
+	if err := app.Server().DB.QueryRow(`SELECT is_admin, push_topic FROM users WHERE email = ?`, email).Scan(&isAdmin, &topic); err != nil {
+		t.Fatal(err)
+	}
+	if topic != nil {
+		pushTopic = *topic
+	}
+	return isAdmin, pushTopic
+}
+
+func TestFirstAccountIsTheAdministratorAndInvitedOnesAreNot(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	bia := app.SecondUser()
+	if admin, _ := adminOf(t, app, "ana@example.com"); !admin {
+		t.Error("the first account should be the administrator")
+	}
+	if admin, _ := adminOf(t, app, "segunda@example.com"); admin {
+		t.Error("an invited account must never be an administrator")
+	}
+	var me struct {
+		IsAdmin bool `json:"is_admin"`
+	}
+	ana.Do("GET", "/api/me", nil, 200, &me)
+	if !me.IsAdmin {
+		t.Error("GET /api/me should say the first account is an administrator")
+	}
+	bia.Do("GET", "/api/me", nil, 200, &me)
+	if me.IsAdmin {
+		t.Error("GET /api/me should say an invited account is not an administrator")
+	}
+}
+
+func TestEveryNewAccountGetsItsOwnPushTopic(t *testing.T) {
+	app := apitest.New(t)
+	app.Register("Ana", "ana@example.com")
+	app.SecondUser()
+	_, a := adminOf(t, app, "ana@example.com")
+	_, b := adminOf(t, app, "segunda@example.com")
+	for _, topic := range []string{a, b} {
+		raw, err := base64.RawURLEncoding.DecodeString(topic)
+		if err != nil || len(raw) != 32 || len(topic) != 43 {
+			t.Errorf("push topic %q: want 32 random bytes in URL-safe base64 (43 characters), got %d bytes, err %v", topic, len(raw), err)
+		}
+	}
+	if a == b {
+		t.Error("two accounts must not share a push topic")
+	}
+}
+
+func TestOnlySignupWritesIsAdmin(t *testing.T) {
+	write := regexp.MustCompile(`(?i)is_admin\s*=[^=]|\bis_admin\b[^;]*\bVALUES\b|INSERT\s+INTO\s+users\s*\([^)]*\bis_admin\b`)
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		if filepath.Base(path) == "signup.go" && filepath.Base(filepath.Dir(path)) == "auth" {
+			return nil
+		}
+		src, err := os.ReadFile(path) //nolint:gosec // reads the repository's own sources
+		if err != nil {
+			return err
+		}
+		if loc := write.FindIndex(src); loc != nil {
+			t.Errorf("%s writes is_admin; only sign-up may: %q", path, src[loc[0]:loc[1]])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

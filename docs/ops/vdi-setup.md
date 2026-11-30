@@ -49,11 +49,11 @@ The script only reads the service configuration and runs the program of the runn
 
 It prints a single line, for example `Código: K3J9-XQ2M-7PRT (vale até 15/11/2026 às 14:30, uso único)`. The code works for **one** sign-up and expires at the time shown; while there is a valid code, the sign-in screen shows the "Código de convite" (Invite code) field (uppercase, lowercase, spaces and dashes do not matter). There is no need to restart the service, and the code is not stored anywhere (the database keeps only a hash). Codes used or expired for more than 7 days are deleted automatically.
 
-`OFERTAS_INVITE_CODE` still works as an alternative (a fixed code of at least 8 characters, valid for any number of sign-ups while it is in the file, and requiring a service restart when added or removed); if you use it, **remove the line** and restart when everyone has an account.
+`OFERTAS_INVITE_CODE` (a fixed code anyone holding it could reuse) is no longer accepted: the service refuses to start while the line is in the file, so **remove it** before deploying this version and use `sudo ofertas-invite` instead.
 
 `OFERTAS_COOKIE_SECURE` stays at the default (`true`), so access must be over HTTPS (step 4).
 
-The file holds secrets (invite code, and later the internal token, the ntfy topic and the SMTP password). Make it readable by root only; systemd reads it as root before starting the app as the `ofertas` user, so the app still receives the variables:
+The file holds secrets (the internal token, the ntfy topic and the SMTP password). Make it readable by root only; systemd reads it as root before starting the app as the `ofertas` user, so the app still receives the variables:
 
 ```bash
 chown root:root /etc/ofertas/production.env
@@ -134,8 +134,10 @@ OFERTAS_SMTP_ADDR=smtp.resend.com:587
 OFERTAS_SMTP_USER=resend
 OFERTAS_SMTP_PASSWORD=<the Resend API key>
 OFERTAS_DIGEST_FROM=Ofertas <ofertas@<domain>>
-OFERTAS_DIGEST_TO=<the address that receives the digest>
+OFERTAS_DIGEST_TO=<optional: the digest address of the first account>
 ```
+
+The three `OFERTAS_SMTP_*` settings are all set or all empty. `OFERTAS_DIGEST_TO` is optional and valid only with them: it is copied once into the first account at start (empty there, and only then), and each person can change their address in Ajustes; empty means the account e-mail.
 
 Restart with `systemctl restart ofertas@production`. Ajustes then shows the digest switch and its hour.
 

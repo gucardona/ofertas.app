@@ -40,7 +40,7 @@ type listResponse struct {
 //	deal 4 (newest) yes for topic 1 but hidden.
 func seed(app *apitest.App) {
 	at := func(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
-	app.Exec(`INSERT INTO topics (id, name) VALUES (1, 'TV LG C6'), (2, 'Geladeira')`)
+	app.Exec(`INSERT INTO topics (id, name, user_id) VALUES (1, 'TV LG C6', (SELECT MIN(id) FROM users)), (2, 'Geladeira', (SELECT MIN(id) FROM users))`)
 	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, old_price_cents, coupon, first_seen_at) VALUES
 		(1, 'a', 'TV LG C6 55', 'Amazon', 'https://a.example/1', 500000, 700000, 'CUPOM10', ?),
 		(2, 'b', 'TV LG C6 65', 'KaBuM', 'https://a.example/2', NULL, NULL, NULL, ?),

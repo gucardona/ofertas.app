@@ -79,8 +79,7 @@ func routeEnv(t *testing.T) (map[string]*http.Client, string) {
 		t.Fatal(err)
 	}
 	loc, _ := time.LoadLocation("America/Sao_Paulo")
-	const invite = "test-invite-code"
-	cfg := config.Config{Location: loc, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3, InviteCode: invite}
+	cfg := config.Config{Location: loc, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := api.New(d, cfg, events.New(), log)
 	var spa fs.FS = fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>spa</title>")}}
@@ -90,7 +89,7 @@ func routeEnv(t *testing.T) (map[string]*http.Client, string) {
 	jar, _ := cookiejar.New(nil)
 	user := &http.Client{Jar: jar}
 	status, _ := send(t, user, srv.URL, "POST", "/api/auth/register",
-		map[string]string{"name": "user", "email": "user@example.com", "password": "senha-segura", "inviteCode": invite})
+		map[string]string{"name": "user", "email": "user@example.com", "password": "senha-segura"})
 	if status != 201 {
 		t.Fatalf("register: status %d", status)
 	}

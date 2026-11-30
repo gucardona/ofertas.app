@@ -27,7 +27,6 @@ export default defineConfig({
       OFERTAS_DB_PATH: "web/e2e-data/ofertas.db",
       OFERTAS_BACKUP_DIR: "web/e2e-data/backups",
       OFERTAS_COOKIE_SECURE: "false",
-      OFERTAS_INVITE_CODE: "e2e-invite-code",
       OFERTAS_COLLECT: "false", // the e2e server never fetches sources: no network
     },
   },

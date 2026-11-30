@@ -70,7 +70,8 @@ func TestHousekeepingPrunesOldDealsAndShortLinks(t *testing.T) {
 		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (2, 'b', 'old, yes', 'https://x/', ?)`, []any{stamp(31 * day)}},
 		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (3, 'c', 'old, maybe only', 'https://x/', ?)`, []any{stamp(31 * day)}},
 		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (4, 'd', 'recent', 'https://x/', ?)`, []any{stamp(29 * day)}},
-		{`INSERT INTO topics (id, name) VALUES (1, 'T')`, nil},
+		{`INSERT INTO users (id, name, email, password_hash) VALUES (1, 'Ana', 'ana@example.com', 'x')`, nil},
+		{`INSERT INTO topics (id, name, user_id) VALUES (1, 'T', 1)`, nil},
 		{`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (2, 1, 'yes', 'rules'), (3, 1, 'maybe', 'rules')`, nil},
 		{`INSERT INTO short_links (short_url, final_url, resolved_at) VALUES ('https://s/old', 'https://x/', ?), ('https://s/new', 'https://x/', ?)`, []any{stamp(8 * day), stamp(6 * day)}},
 	} {

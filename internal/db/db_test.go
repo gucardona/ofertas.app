@@ -275,7 +275,8 @@ func TestDealPostsUniqueAndCascade(t *testing.T) {
 
 func TestTopicTermsAndMatches(t *testing.T) {
 	d := openTemp(t)
-	mustExec(t, d, `INSERT INTO topics (id, name) VALUES (1, 'TV')`)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	mustExec(t, d, `INSERT INTO topics (id, name, user_id) VALUES (1, 'TV', 1)`)
 	mustExec(t, d, `INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`)
 	for _, bad := range []string{
 		`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`,

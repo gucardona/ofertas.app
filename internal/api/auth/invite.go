@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"math/big"
 	"strings"
 	"time"
@@ -48,16 +49,33 @@ func inviteHash(code string) []byte {
 	return h[:]
 }
 
+// inviteAttempts is how many codes CreateInvite draws before giving up on collisions.
+const inviteAttempts = 3
+
+// inviteGenerator draws a code; tests replace it to force a collision.
+var inviteGenerator = newInviteCode
+
+// errInviteCollision is returned when every code drawn was already stored.
+var errInviteCollision = errors.New("auth: could not draw an unused invite code")
+
 // CreateInvite stores a new single-use invite code valid for ttl from now and returns it; only its hash is kept.
+// The hash is the table's primary key, so a code that is already stored is refused by the insert and a new one is
+// drawn, up to three times.
 func CreateInvite(ctx context.Context, d *sql.DB, now time.Time, ttl time.Duration) (string, time.Time, error) {
-	code, err := newInviteCode()
-	if err != nil {
-		return "", time.Time{}, err
-	}
 	exp := now.UTC().Add(ttl)
-	if _, err := d.ExecContext(ctx, `INSERT INTO invite_codes (code_hash, expires_at) VALUES (?, ?)`,
-		inviteHash(code), exp.Format(httpx.TSLayout)); err != nil {
-		return "", time.Time{}, err
+	for range inviteAttempts {
+		code, err := inviteGenerator()
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		_, err = d.ExecContext(ctx, `INSERT INTO invite_codes (code_hash, expires_at) VALUES (?, ?)`,
+			inviteHash(code), exp.Format(httpx.TSLayout))
+		if err == nil {
+			return code, exp, nil
+		}
+		if !httpx.IsUnique(err) {
+			return "", time.Time{}, err
+		}
 	}
-	return code, exp, nil
+	return "", time.Time{}, errInviteCollision
 }

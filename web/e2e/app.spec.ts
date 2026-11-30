@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
 // Each test creates new users: unique emails avoid depending on execution order.
@@ -17,9 +18,20 @@ test.afterEach(async ({ page }) => {
   for (const t of topics) await page.request.delete(`/api/topics/${t.id}`);
 });
 
-const inviteCode = "e2e-invite-code"; // same value as OFERTAS_INVITE_CODE in playwright.config.ts
+/** Makes a single-use invite code with `ofertas invite` on the e2e server's database (same path as playwright.config.ts). */
+function newInvite(): string {
+  const out = execFileSync("go", ["run", "./cmd/ofertas", "invite"], {
+    cwd: "..",
+    env: { ...process.env, OFERTAS_DB_PATH: "web/e2e-data/ofertas.db" },
+    encoding: "utf8",
+  });
+  const code = /Código: ([A-Z0-9-]+)/.exec(out)?.[1];
+  if (!code) throw new Error(`no invite code in: ${out}`);
+  return code;
+}
 
-async function signUp(page: Page, name: string, email = unique(name), code = inviteCode) {
+// The code is made before the page opens: the form asks for it only while a valid one exists.
+async function signUp(page: Page, name: string, email = unique(name), code = newInvite()) {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/); // without a session, it lands on the login
   // the toggle only shows once the server has said how sign-up works, so the field decision below is stable
@@ -101,12 +113,13 @@ test("invite code: a wrong code is refused, the right one creates the account", 
   await page.getByRole("button", { name: "Sair" }).click();
   await expect(page).toHaveURL(/\/login$/);
 
+  const code = newInvite();
   await signUp(page, "Intruso", unique("Intruso"), "not-the-right-code");
   await expect(page.getByText("O cadastro está fechado. Peça um convite.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeHidden();
 
   // same form, now with the right code
-  await page.getByLabel("Código de convite").fill(inviteCode);
+  await page.getByLabel("Código de convite").fill(code);
   await page.getByRole("button", { name: "Criar conta" }).click();
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
 });
