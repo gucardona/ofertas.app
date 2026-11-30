@@ -78,6 +78,23 @@ The unit is hardened: the app only writes to `/var/lib/ofertas/production`, has 
 
 The CI deploy only swaps the binary; **the unit and the permissions are not updated automatically**. After a change to `deploy/ofertas@.service`, run as root from an up-to-date clone: `install -m 644 deploy/ofertas@.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart ofertas@production`, then check `systemctl status ofertas@production --no-pager` and `curl -fsS http://127.0.0.1:8001/healthz`. If the service does not start, `journalctl -u ofertas@production -n 50 --no-pager` shows the reason.
 
+### Claude review timer (user units)
+
+`ofertas review` runs under the account where Claude Code is installed and logged in (`claude` on the PATH, signed in with the Pro plan), as a systemd **user** unit. It needs the internal token in `~/.config/ofertas/token`, the same value as `OFERTAS_INTERNAL_TOKEN` in `/etc/ofertas/production.env`; `ofertas review` refuses a file that group or others can read.
+
+```bash
+install -d -m 700 ~/.config/ofertas
+install -m 600 /dev/null ~/.config/ofertas/token
+$EDITOR ~/.config/ofertas/token        # paste the token, nothing else
+install -d ~/.config/systemd/user
+install -m 644 deploy/ofertas-review.service deploy/ofertas-review.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ofertas-review.timer
+sudo loginctl enable-linger "$USER"    # keep the timer running without a login session
+```
+
+Check with `systemctl --user list-timers ofertas-review.timer` and `journalctl --user -u ofertas-review -n 50 --no-pager`. The unit calls `/opt/ofertas/production/current/ofertas review` with `OFERTAS_INTERNAL_URL=http://127.0.0.1:8101`; the user needs read and execute access to that path.
+
 ## 4. HTTPS (Caddy)
 
 Caddy forwards `text/event-stream` without buffering, so SSE works. The internal API is never reachable from outside: Caddy answers 404 for `/internal/*` even though the internal listener is on another port.

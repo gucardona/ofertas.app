@@ -1,5 +1,6 @@
 // Command ofertas runs the ofertas.app server: the JSON API, the embedded web app and the background jobs.
-// With "invite" as its first argument it creates a single-use sign-up code instead.
+// With "invite" as its first argument it creates a single-use sign-up code instead, and with "review" it runs one
+// Claude review pass.
 package main
 
 import (
@@ -32,6 +33,13 @@ var version = "dev"
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "invite" {
 		if err := runInvite(os.Args[2:], os.Getenv, os.Stdout, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, "erro:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "review" {
+		if err := reviewMain(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "erro:", err)
 			os.Exit(1)
 		}
