@@ -44,6 +44,7 @@ func (r *Radar) NotifyPending(ctx context.Context) error {
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = 'yes' AND m.notified_at IS NULL AND m.hidden_at IS NULL
 		   AND t.urgent = 1 AND t.paused = 0 AND d.first_seen_at >= ?
+		   AND d.ended_at IS NULL
 		 ORDER BY d.first_seen_at, d.id, t.id LIMIT ?`,
 		now.Add(-pushWindow).Format(timeLayout), pushBatch)
 	if err != nil {
@@ -205,6 +206,7 @@ func (r *Radar) digestData(ctx context.Context, now time.Time) (notify.DigestDat
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = 'yes' AND m.digest_at IS NULL AND m.hidden_at IS NULL
 		   AND t.paused = 0 AND d.first_seen_at >= ?
+		   AND d.ended_at IS NULL
 		 ORDER BY t.name, t.id, d.first_seen_at DESC, d.id DESC`,
 		now.Add(-digestWindow).Format(timeLayout))
 	if err != nil {

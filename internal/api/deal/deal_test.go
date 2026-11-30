@@ -23,6 +23,7 @@ type listResponse struct {
 		OldPriceCents int64    `json:"old_price_cents"`
 		Coupon        string   `json:"coupon"`
 		FirstSeenAt   string   `json:"first_seen_at"`
+		EndedAt       *string  `json:"ended_at"`
 		Sources       []string `json:"sources"`
 		Topic         struct {
 			ID   int64  `json:"id"`
@@ -86,6 +87,23 @@ func TestListConfirmedNewestFirst(t *testing.T) {
 	}
 	if out.Deals[0].Sources == nil {
 		t.Error("a deal with no posts must list sources as [], not null")
+	}
+	if d.EndedAt != nil {
+		t.Errorf("ended_at = %q, want null for a deal not known to have ended", *d.EndedAt)
+	}
+}
+
+func TestListShowsWhenADealEnded(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	app.Exec(`UPDATE deals SET ended_at = '2026-11-30T14:00:00Z' WHERE id = 1`)
+
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	for _, d := range out.Deals {
+		if d.ID == 1 && (d.EndedAt == nil || *d.EndedAt != "2026-11-30T14:00:00Z") {
+			t.Errorf("deal 1 ended_at = %v, want 2026-11-30T14:00:00Z", d.EndedAt)
+		}
 	}
 }
 

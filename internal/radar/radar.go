@@ -73,6 +73,8 @@ type Radar struct {
 	Jitter func() time.Duration
 	// After returns a channel that receives after d; nil means time.After. Tests replace it.
 	After func(d time.Duration) <-chan time.Time
+	// OfferStatus returns the Promobit status of an offer page; nil means the real Promobit. Tests replace it.
+	OfferStatus func(ctx context.Context, url string) (string, error)
 
 	// pushMu serializes NotifyPending, which the fetch loop and the verdicts handler both call.
 	pushMu sync.Mutex

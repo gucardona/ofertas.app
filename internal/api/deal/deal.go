@@ -35,17 +35,19 @@ type topicRef struct {
 
 // dealDTO is one match as the web shows it: a deal seen through one topic. A price of 0 means unknown.
 type dealDTO struct {
-	ID            int64    `json:"id"`
-	Title         string   `json:"title"`
-	Store         string   `json:"store"`
-	URL           string   `json:"url"`
-	PriceCents    int64    `json:"price_cents"`
-	OldPriceCents int64    `json:"old_price_cents"`
-	Coupon        string   `json:"coupon"`
-	FirstSeenAt   string   `json:"first_seen_at"`
-	Sources       []string `json:"sources"`
-	Topic         topicRef `json:"topic"`
-	Hidden        bool     `json:"hidden"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	Store         string `json:"store"`
+	URL           string `json:"url"`
+	PriceCents    int64  `json:"price_cents"`
+	OldPriceCents int64  `json:"old_price_cents"`
+	Coupon        string `json:"coupon"`
+	FirstSeenAt   string `json:"first_seen_at"`
+	// EndedAt is when the deal was found to have ended (Promobit said FINISHED); null while not known.
+	EndedAt *string  `json:"ended_at"`
+	Sources []string `json:"sources"`
+	Topic   topicRef `json:"topic"`
+	Hidden  bool     `json:"hidden"`
 }
 
 // list returns the matches of one status, newest deal first, at most 200. Hidden matches are left out unless
@@ -76,7 +78,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 	rows, err := h.DB.QueryContext(r.Context(),
 		`SELECT d.id, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
-		        COALESCE(d.coupon, ''), d.first_seen_at,
+		        COALESCE(d.coupon, ''), d.first_seen_at, d.ended_at,
 		        COALESCE((SELECT group_concat(name, char(31)) FROM (
 		          SELECT DISTINCT s.name AS name FROM deal_posts p JOIN sources s ON s.id = p.source_id
 		          WHERE p.deal_id = d.id ORDER BY s.name)), ''),
@@ -97,7 +99,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		var d dealDTO
 		var names string
 		if err := rows.Scan(&d.ID, &d.Title, &d.Store, &d.URL, &d.PriceCents, &d.OldPriceCents, &d.Coupon,
-			&d.FirstSeenAt, &names, &d.Topic.ID, &d.Topic.Name, &d.Hidden); err != nil {
+			&d.FirstSeenAt, &d.EndedAt, &names, &d.Topic.ID, &d.Topic.Name, &d.Hidden); err != nil {
 			return err
 		}
 		d.Sources = []string{}
