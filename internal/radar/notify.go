@@ -200,7 +200,9 @@ func (r *Radar) digestData(ctx context.Context, now time.Time) (notify.DigestDat
 	}
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT m.deal_id, m.topic_id, t.name, d.title, d.store, d.url, COALESCE(d.price_cents, 0),
-		        COALESCE(d.old_price_cents, 0), COALESCE(d.coupon, '')
+		        COALESCE(d.old_price_cents, 0), COALESCE(d.coupon, ''), COALESCE(d.image_url, ''),
+		        COALESCE((SELECT s.name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		                  WHERE p.deal_id = d.id ORDER BY p.id LIMIT 1), '')
 		 FROM matches m
 		 JOIN deals d ON d.id = m.deal_id
 		 JOIN topics t ON t.id = m.topic_id
@@ -220,7 +222,7 @@ func (r *Radar) digestData(ctx context.Context, now time.Time) (notify.DigestDat
 		var name string
 		var d notify.Deal
 		if err := rows.Scan(&dealID, &topicID, &name, &d.Title, &d.Store, &d.URL, &d.PriceCents,
-			&d.OldPriceCents, &d.Coupon); err != nil {
+			&d.OldPriceCents, &d.Coupon, &d.ImageURL, &d.Source); err != nil {
 			return data, nil, fmt.Errorf("radar: scan digest: %w", err)
 		}
 		if len(data.Topics) == 0 || topicID != lastTopic {

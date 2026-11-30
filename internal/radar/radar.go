@@ -260,7 +260,7 @@ func (r *Radar) ingestPost(ctx context.Context, s SourceRow, p source.Post, topi
 	st := dedup.Store{Now: r.now}
 	dealID, _, err := st.Add(ctx, tx, dedup.Post{
 		SourceID: s.ID, PostID: p.PostID, Title: p.Title, URL: p.URL, Coupon: p.Coupon,
-		Price: p.Price, OldPrice: p.OldPrice, PostedAt: p.PostedAt,
+		Price: p.Price, OldPrice: p.OldPrice, PostedAt: p.PostedAt, Image: p.Image,
 	}, key, store)
 	if err != nil {
 		return err

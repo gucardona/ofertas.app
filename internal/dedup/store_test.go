@@ -139,3 +139,26 @@ func TestStoreAddZeroValuesAreNull(t *testing.T) {
 		t.Error("post with unknown price and zero time should have NULL price and posted_at = now")
 	}
 }
+
+// TestStoreAddKeepsTheFirstImage checks that a deal takes the first photo a post brings and keeps it.
+func TestStoreAddKeepsTheFirstImage(t *testing.T) {
+	t.Parallel()
+	d := openDB(t)
+	s := &Store{Now: func() time.Time { return _t0 }}
+	img := func(id int64) string {
+		var v sql.NullString
+		if err := d.QueryRow(`SELECT image_url FROM deals WHERE id = ?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	id, _ := addOnce(t, s, d, Post{SourceID: 1, PostID: "1", Title: "Fone", URL: "https://x/1"}, "amazon:B1")
+	if got := img(id); got != "" {
+		t.Fatalf("image of a post without one = %q", got)
+	}
+	addOnce(t, s, d, Post{SourceID: 2, PostID: "2", Title: "Fone", URL: "https://x/1", Image: "https://cdn1.telesco.pe/file/a.jpg"}, "amazon:B1")
+	addOnce(t, s, d, Post{SourceID: 3, PostID: "3", Title: "Fone", URL: "https://x/1", Image: "https://cdn1.telesco.pe/file/b.jpg"}, "amazon:B1")
+	if got := img(id); got != "https://cdn1.telesco.pe/file/a.jpg" {
+		t.Errorf("image = %q, want the first one a post brought", got)
+	}
+}

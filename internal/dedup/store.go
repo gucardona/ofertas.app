@@ -29,6 +29,8 @@ type Post struct {
 	OldPrice int64
 	// PostedAt is when the source published the post; zero means unknown.
 	PostedAt time.Time
+	// Image is the product photo URL, already checked by source.ImageURL; empty when none.
+	Image string
 }
 
 // Store writes deals and their posts.
@@ -59,9 +61,10 @@ func (s *Store) Add(ctx context.Context, tx *sql.Tx, p Post, key, store string) 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO deals (product_key, title, store, url, price_cents, old_price_cents, coupon, first_seen_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			key, p.Title, store, p.URL, nullInt(p.Price), nullInt(p.OldPrice), nullStr(p.Coupon), now.Format(timeLayout))
+			`INSERT INTO deals (product_key, title, store, url, price_cents, old_price_cents, coupon, image_url, first_seen_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			key, p.Title, store, p.URL, nullInt(p.Price), nullInt(p.OldPrice), nullStr(p.Coupon), nullStr(p.Image),
+			now.Format(timeLayout))
 		if err != nil {
 			return 0, false, fmt.Errorf("dedup: insert deal: %w", err)
 		}
@@ -74,6 +77,11 @@ func (s *Store) Add(ctx context.Context, tx *sql.Tx, p Post, key, store string) 
 	case p.Price > 0 && (!dealPrice.Valid || p.Price < dealPrice.Int64):
 		if _, err := tx.ExecContext(ctx, `UPDATE deals SET price_cents = ? WHERE id = ?`, p.Price, dealID); err != nil {
 			return 0, false, fmt.Errorf("dedup: lower price: %w", err)
+		}
+	}
+	if !created && p.Image != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE deals SET image_url = ? WHERE id = ? AND image_url IS NULL`, p.Image, dealID); err != nil {
+			return 0, false, fmt.Errorf("dedup: set image: %w", err)
 		}
 	}
 
