@@ -121,6 +121,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
+	// OFERTAS_NTFY_TOPIC and OFERTAS_DIGEST_TO are defaults for the first account, copied once
+	if err := db.SeedAdmin(ctx, d, cfg.NtfyTopic, cfg.DigestTo); err != nil {
+		return fmt.Errorf("seed the administrator's notification settings: %w", err)
+	}
 
 	bus := events.New()
 	r := newRadar(d, cfg, log)
