@@ -262,7 +262,7 @@ func (r *Radar) ingestPost(ctx context.Context, s SourceRow, p source.Post, topi
 	}
 	now := r.now().UTC().Format(timeLayout)
 	for _, t := range topics {
-		if err := upsertMatch(ctx, tx, dealID, t.id, match.Match(t.rules, title, price.Int64), now, false); err != nil {
+		if err := upsertMatch(ctx, tx, dealID, t.id, match.Match(t.rules, title, price.Int64), now); err != nil {
 			return err
 		}
 	}

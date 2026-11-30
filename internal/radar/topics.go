@@ -83,9 +83,9 @@ type execer interface {
 }
 
 // upsertMatch records the rules verdict v of topic topicID about a deal. A verdict decided by Claude is never
-// changed. A "no" is only written over an existing row: a pair with no row and a "no" needs none. With quiet,
-// a "yes" is marked as already notified, so it goes to the digest and not to a push.
-func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.Verdict, now string, quiet bool) error {
+// changed. A "no" is only written over an existing row: a pair with no row and a "no" needs none. A pair that
+// was already notified stays notified.
+func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.Verdict, now string) error {
 	if v == match.No {
 		if _, err := q.ExecContext(ctx,
 			`UPDATE matches SET verdict = 'no' WHERE deal_id = ? AND topic_id = ? AND decided_by = 'rules' AND verdict <> 'no'`,
@@ -94,25 +94,22 @@ func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.V
 		}
 		return nil
 	}
-	var notified any
-	if quiet && v == match.Yes {
-		notified = now
-	}
 	if _, err := q.ExecContext(ctx,
-		`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, notified_at, created_at)
-		 VALUES (?, ?, ?, 'rules', ?, ?)
-		 ON CONFLICT (deal_id, topic_id) DO UPDATE SET verdict = excluded.verdict,
-		   notified_at = COALESCE(matches.notified_at, excluded.notified_at)
+		`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at)
+		 VALUES (?, ?, ?, 'rules', ?)
+		 ON CONFLICT (deal_id, topic_id) DO UPDATE SET verdict = excluded.verdict
 		 WHERE matches.decided_by = 'rules' AND matches.verdict <> excluded.verdict`,
-		dealID, topicID, string(v), notified, now); err != nil {
+		dealID, topicID, string(v), now); err != nil {
 		return fmt.Errorf("radar: upsert match: %w", err)
 	}
 	return nil
 }
 
-// Rematch matches the deals first seen in the last 7 days against one topic, after it was created or edited. It
-// sends no pushes: new "yes" matches go to the next digest. A paused topic is left alone. It returns ErrNoTopic
-// when the topic does not exist.
+// Rematch matches the deals first seen in the last 7 days against one topic, after it was created or edited, and
+// then pushes what is pending, as a fetch round does: for an urgent topic, the "yes" matches of deals first seen in
+// the last 24 hours that were not pushed before. Every new "yes" also goes to the next digest. A paused topic is
+// left alone. A failed push is logged, not returned, and the next round retries it. It returns ErrNoTopic when the
+// topic does not exist.
 func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 	topics, err := r.loadTopics(ctx, topicID)
 	if err != nil {
@@ -158,12 +155,15 @@ func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 	defer func() { _ = tx.Rollback() }()
 	stamp := now.Format(timeLayout)
 	for _, d := range deals {
-		if err := upsertMatch(ctx, tx, d.id, t.id, match.Match(t.rules, d.title, d.price), stamp, true); err != nil {
+		if err := upsertMatch(ctx, tx, d.id, t.id, match.Match(t.rules, d.title, d.price), stamp); err != nil {
 			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("radar: commit: %w", err)
+	}
+	if err := r.NotifyPending(ctx); err != nil && ctx.Err() == nil {
+		r.Log.Error("push after rematch", "err", err)
 	}
 	return nil
 }
