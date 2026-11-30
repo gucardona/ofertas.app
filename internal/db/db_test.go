@@ -1,0 +1,435 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"ofertas/internal/testutil"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// openTemp opens a fresh database in a temporary directory and closes it when the test ends.
+func openTemp(t *testing.T) *sql.DB {
+	t.Helper()
+	d, err := Open(filepath.Join(testutil.TempDir(t), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	return d
+}
+
+// mustExec runs q and fails the test when it errors.
+func mustExec(t *testing.T, d *sql.DB, q string) {
+	t.Helper()
+	if _, err := d.Exec(q); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+}
+
+// count runs a query that returns one integer.
+func count(t *testing.T, d *sql.DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := d.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return n
+}
+
+// swapMigrations replaces the migration list for one test and restores it afterwards. The tests that use it must not
+// run in parallel.
+func swapMigrations(t *testing.T, m []string) {
+	t.Helper()
+	old := _migrations
+	_migrations = m
+	t.Cleanup(func() { _migrations = old })
+}
+
+func TestPragmasOnEveryConnection(t *testing.T) {
+	d := openTemp(t)
+	ctx := context.Background()
+	var conns []*sql.Conn
+	for i := 0; i < 3; i++ {
+		c, err := d.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+	}
+	for i, c := range conns {
+		var fk, timeout int
+		if err := c.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+			t.Fatal(err)
+		}
+		if fk != 1 || timeout != 5000 {
+			t.Errorf("conn %d: foreign_keys=%d busy_timeout=%d", i, fk, timeout)
+		}
+		_ = c.Close()
+	}
+}
+
+func TestOpenFailsWhenParentIsAFile(t *testing.T) {
+	file := filepath.Join(testutil.TempDir(t), "arquivo")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(file, "sub", "g.db")); err == nil {
+		t.Fatal("should fail when the parent directory is a file")
+	}
+}
+
+func TestOpenFailsOnACorruptFile(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	if err := os.WriteFile(path, []byte("this is not a sqlite database, it is just text garbage with more than a hundred bytes to get past the header..........."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path); err == nil {
+		t.Fatal("a corrupt file should fail on open")
+	}
+}
+
+func TestOpenCreatesFullSchema(t *testing.T) {
+	d := openTemp(t)
+	for _, table := range []string{"users", "sessions", "invite_codes", "sources", "deals", "deal_posts", "short_links", "topics", "topic_terms", "matches", "settings", "review_calls"} {
+		if n := count(t, d, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table); n != 1 {
+			t.Errorf("table %s missing", table)
+		}
+	}
+	for _, index := range []string{"deals_product_seen", "deal_posts_source_seen", "deal_posts_deal"} {
+		if n := count(t, d, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, index); n != 1 {
+			t.Errorf("index %s missing", index)
+		}
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 1 {
+		t.Errorf("user_version = %d, want latest %d (1)", v, latestVersion())
+	}
+}
+
+func TestSeedSourcesAndSettings(t *testing.T) {
+	d := openTemp(t)
+	rows, err := d.Query(`SELECT kind, handle, enabled FROM sources ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var kind, handle string
+		var enabled int
+		if err := rows.Scan(&kind, &handle, &enabled); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s:%s:%d", kind, handle, enabled))
+	}
+	want := "telegram:vrlofertas:1 telegram:escolhasegura:1 telegram:ofertaskabum:1 telegram:achadosdotb:1 promobit:promobit:1"
+	if strings.Join(got, " ") != want {
+		t.Errorf("sources = %v, want %s", got, want)
+	}
+	settings := map[string]string{}
+	srows, err := d.Query(`SELECT key, value FROM settings`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srows.Close() }()
+	for srows.Next() {
+		var k, v string
+		if err := srows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		settings[k] = v
+	}
+	if len(settings) != 2 || settings["digest_enabled"] != "1" || settings["digest_hour"] != "20" {
+		t.Errorf("settings = %v, want digest_enabled=1 and digest_hour=20", settings)
+	}
+}
+
+func TestOpenRefusesOtherSchemaVersions(t *testing.T) {
+	for _, other := range []int{2, 3, 9} {
+		path := filepath.Join(testutil.TempDir(t), "t.db")
+		raw, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, raw, `CREATE TABLE marker (x INTEGER)`)
+		mustExec(t, raw, fmt.Sprintf(`PRAGMA user_version = %d`, other))
+		_ = raw.Close()
+
+		_, err = Open(path)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("database is at schema version %d, this binary knows versions 1 to %d", other, latestVersion())) {
+			t.Fatalf("v%d: want a schema version error, got %v", other, err)
+		}
+		raw, err = sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := count(t, raw, `PRAGMA user_version`)
+		n := count(t, raw, `SELECT COUNT(*) FROM sqlite_master WHERE name <> 'marker'`)
+		_ = raw.Close()
+		if v != other || n != 0 {
+			t.Errorf("v%d database was modified: version %d, extra objects %d", other, v, n)
+		}
+	}
+}
+
+func TestOpenIsIdempotent(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	_ = d.Close()
+	d, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if n := count(t, d, `SELECT COUNT(*) FROM users`); n != 1 {
+		t.Fatalf("users = %d after reopen, want 1", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sources`); n != 5 {
+		t.Fatalf("sources = %d after reopen, want the 5 seeded ones", n)
+	}
+}
+
+func TestOpenRefusesNewerSchemaVersion(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := latestVersion() + 1
+	mustExec(t, raw, fmt.Sprintf(`PRAGMA user_version = %d`, newer))
+	_ = raw.Close()
+	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", newer)) {
+		t.Fatalf("want a schema version error, got %v", err)
+	}
+}
+
+func TestInviteCodeUserDeletedKeepsTheCode(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	mustExec(t, d, `INSERT INTO invite_codes (code_hash, expires_at, used_at, used_by) VALUES (x'01', '2026-11-15T00:00:00Z', '2026-11-14T00:00:00Z', 1)`)
+	mustExec(t, d, `DELETE FROM users WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) FROM invite_codes WHERE used_by IS NULL AND used_at IS NOT NULL AND created_at <> ''`); n != 1 {
+		t.Fatal("deleting the user should keep the used code, with used_by set to NULL")
+	}
+}
+
+func TestSourceChecks(t *testing.T) {
+	d := openTemp(t)
+	for _, bad := range []string{
+		`INSERT INTO sources (kind, name, handle) VALUES ('rss', 'X', 'xxxxx')`,
+		`INSERT INTO sources (kind, name, handle) VALUES ('telegram', 'X', 'vrlofertas')`,
+		`INSERT INTO sources (kind, name, handle, enabled) VALUES ('telegram', 'X', 'xxxxx', 2)`,
+	} {
+		if _, err := d.Exec(bad); err == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+}
+
+func TestDealPriceChecks(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO deals (id, product_key, title, url, price_cents) VALUES (1, 'k', 'T', 'https://x.test/', NULL)`)
+	for _, bad := range []string{
+		`UPDATE deals SET price_cents = 0 WHERE id = 1`,
+		`UPDATE deals SET price_cents = -5 WHERE id = 1`,
+		`UPDATE deals SET old_price_cents = 0 WHERE id = 1`,
+	} {
+		if _, err := d.Exec(bad); err == nil {
+			t.Errorf("%s should violate a CHECK", bad)
+		}
+	}
+}
+
+func TestDealPostsUniqueAndCascade(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO deals (id, product_key, title, url) VALUES (1, 'k', 'T', 'https://x.test/')`)
+	ins := `INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) VALUES (1, 1, '10', 'https://x.test/', '2026-11-30T10:00:00Z')`
+	mustExec(t, d, ins)
+	if _, err := d.Exec(ins); err == nil {
+		t.Fatal("the same (source, post) twice should violate the UNIQUE constraint")
+	}
+	mustExec(t, d, `DELETE FROM deals WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) FROM deal_posts`); n != 0 {
+		t.Fatalf("deal_posts = %d after deleting the deal, want 0", n)
+	}
+}
+
+func TestTopicTermsAndMatches(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO topics (id, name) VALUES (1, 'TV')`)
+	mustExec(t, d, `INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`)
+	for _, bad := range []string{
+		`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`,
+		`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'some', 'x')`,
+		`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'any', '')`,
+		`INSERT INTO topic_terms (topic_id, kind, term) VALUES (2, 'any', 'x')`,
+		`UPDATE topics SET max_price_cents = 0`,
+	} {
+		if _, err := d.Exec(bad); err == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	mustExec(t, d, `INSERT INTO deals (id, product_key, title, url) VALUES (1, 'k', 'T', 'https://x.test/')`)
+	mustExec(t, d, `INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'maybe', 'rules')`)
+	for _, bad := range []string{
+		`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'yes', 'rules')`,
+		`UPDATE matches SET verdict = 'sure'`,
+		`UPDATE matches SET decided_by = 'human'`,
+	} {
+		if _, err := d.Exec(bad); err == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	mustExec(t, d, `DELETE FROM topics WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) + (SELECT COUNT(*) FROM topic_terms) FROM matches`); n != 0 {
+		t.Fatalf("terms and matches should cascade on topic delete, %d rows left", n)
+	}
+}
+
+func TestMigrationsRunOneStepPerVersion(t *testing.T) {
+	swapMigrations(t, []string{`CREATE TABLE extra (x INTEGER)`, `ALTER TABLE extra ADD COLUMN y INTEGER`})
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, raw, _schemaSQL)
+	mustExec(t, raw, `PRAGMA user_version = 1`)
+	mustExec(t, raw, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	_ = raw.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 3 {
+		t.Fatalf("user_version = %d, want 3", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('extra') WHERE name = 'y'`); n != 1 {
+		t.Fatal("the second migration did not run")
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM users`); n != 1 {
+		t.Fatal("migrating must keep the rows")
+	}
+}
+
+func TestFailedMigrationKeepsVersion(t *testing.T) {
+	swapMigrations(t, []string{`ALTER TABLE users ADD COLUMN nick TEXT`})
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, raw, _schemaSQL)
+	mustExec(t, raw, `ALTER TABLE users ADD COLUMN nick INTEGER`) // collides with the migration
+	mustExec(t, raw, `PRAGMA user_version = 1`)
+	_ = raw.Close()
+	if _, err := Open(path); err == nil {
+		t.Fatal("the colliding migration should fail")
+	}
+	raw, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	var typ string
+	if err := raw.QueryRow(`SELECT type FROM pragma_table_info('users') WHERE name = 'nick'`).Scan(&typ); err != nil {
+		t.Fatal(err)
+	}
+	if v := count(t, raw, `PRAGMA user_version`); v != 1 || typ != "INTEGER" {
+		t.Fatalf("partial migration: version %d, column type %q", v, typ)
+	}
+}
+
+func TestUpgradeMakesPreMigrationCopy(t *testing.T) {
+	swapMigrations(t, []string{`CREATE TABLE extra (x INTEGER)`})
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, raw, _schemaSQL)
+	mustExec(t, raw, `PRAGMA user_version = 1`)
+	mustExec(t, raw, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h')`)
+	_ = raw.Close()
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	cp, err := sql.Open("sqlite", path+".pre-v1.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cp.Close() }()
+	v := count(t, cp, `PRAGMA user_version`)
+	users := count(t, cp, `SELECT COUNT(*) FROM users`)
+	extra := count(t, cp, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'extra'`)
+	if v != 1 || users != 1 || extra != 0 {
+		t.Fatalf("copy: version %d, users %d, new table %d; want 1, 1, 0", v, users, extra)
+	}
+}
+
+func TestFreshDatabaseMakesNoCopy(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	if m, _ := filepath.Glob(path + ".pre-v*.bak"); len(m) != 0 {
+		t.Fatalf("unexpected copies %v", m)
+	}
+}
+
+func TestStalePreMigrationCopyIsMovedAsideAndRefreshed(t *testing.T) {
+	swapMigrations(t, []string{`CREATE TABLE extra (x INTEGER)`})
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, raw, _schemaSQL)
+	mustExec(t, raw, `PRAGMA user_version = 1`)
+	_ = raw.Close()
+	if err := os.WriteFile(path+".pre-v1.bak", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".pre-v1.bak.tmp", []byte("partial"), 0o600); err != nil { // a leftover of a killed copy
+		t.Fatal(err)
+	}
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	kept, _ := filepath.Glob(path + ".pre-v1.bak.2*")
+	if len(kept) != 1 {
+		t.Fatalf("old copy should be kept under a timestamped name, got %v", kept)
+	}
+	if b, _ := os.ReadFile(kept[0]); string(b) != "old" {
+		t.Fatal("moved copy lost its content")
+	}
+	if _, err := os.Stat(path + ".pre-v1.bak.tmp"); err == nil {
+		t.Fatal("temporary copy left behind")
+	}
+	cp, err := sql.Open("sqlite", path+".pre-v1.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cp.Close() }()
+	var v int
+	if err := cp.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 1 {
+		t.Fatalf("fresh copy: version %d, err %v", v, err)
+	}
+}
