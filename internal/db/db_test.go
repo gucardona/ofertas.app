@@ -102,7 +102,7 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("table %s missing", table)
 		}
 	}
-	for _, index := range []string{"deals_product_seen", "deal_posts_source_seen", "deal_posts_deal"} {
+	for _, index := range []string{"deals_product_seen", "deals_seen", "deal_posts_source_seen", "deal_posts_deal"} {
 		if n := count(t, d, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, index); n != 1 {
 			t.Errorf("index %s missing", index)
 		}

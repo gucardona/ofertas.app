@@ -85,6 +85,62 @@ func TestLoadInternalListener(t *testing.T) {
 	}
 }
 
+func TestLoadInternalAddrMustBeLoopback(t *testing.T) {
+	tests := []struct {
+		addr    string
+		wantErr bool
+	}{
+		{"127.0.0.1:8101", false},
+		{"[::1]:8101", false},
+		{"localhost:8101", false},
+		{":8101", true},
+		{"0.0.0.0:8101", true},
+		{"[::]:8101", true},
+		{"192.168.1.10:8101", true},
+		{"10.0.0.5:8101", true},
+		{"example.com:8101", true},
+		{"127.0.0.1", true},
+		{"", false}, // empty means the default, 127.0.0.1:8101
+	}
+	for _, tt := range tests {
+		t.Run(tt.addr, func(t *testing.T) {
+			c, err := Load(env(map[string]string{"OFERTAS_INTERNAL_ADDR": tt.addr}))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "OFERTAS_INTERNAL_ADDR") {
+				t.Errorf("error %q does not name the variable", err)
+			}
+			if err == nil && tt.addr == "" && c.InternalAddr != "127.0.0.1:8101" {
+				t.Errorf("default = %q", c.InternalAddr)
+			}
+		})
+	}
+}
+
+func TestLoadNtfyServerMustBeHTTPS(t *testing.T) {
+	tests := []struct {
+		server  string
+		wantErr bool
+	}{
+		{"https://ntfy.sh", false},
+		{"https://ntfy.example.org:8443/base", false},
+		{"http://ntfy.example.org", true},
+		{"http://127.0.0.1:9", true},
+		{"ftp://ntfy.example.org", true},
+		{"ntfy.sh", true},
+		{"https://", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.server, func(t *testing.T) {
+			_, err := Load(env(map[string]string{"OFERTAS_NTFY_SERVER": tt.server}))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestLoadPollInterval(t *testing.T) {
 	tests := []struct {
 		give    string
@@ -127,8 +183,8 @@ func TestLoadReviewDailyCap(t *testing.T) {
 }
 
 func TestLoadNtfy(t *testing.T) {
-	c, err := Load(env(map[string]string{"OFERTAS_NTFY_SERVER": "http://127.0.0.1:9", "OFERTAS_NTFY_TOPIC": token32}))
-	if err != nil || c.NtfyServer != "http://127.0.0.1:9" || c.NtfyTopic != token32 {
+	c, err := Load(env(map[string]string{"OFERTAS_NTFY_SERVER": "https://ntfy.example.org", "OFERTAS_NTFY_TOPIC": token32}))
+	if err != nil || c.NtfyServer != "https://ntfy.example.org" || c.NtfyTopic != token32 {
 		t.Fatalf("ntfy: %+v, %v", c, err)
 	}
 	_, err = Load(env(map[string]string{"OFERTAS_NTFY_TOPIC": "curto-demais"}))

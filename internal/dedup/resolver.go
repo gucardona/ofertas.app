@@ -32,16 +32,33 @@ const (
 // ErrUnresolved is returned when a link was recently tried and could not be resolved.
 var ErrUnresolved = errors.New("dedup: link could not be resolved")
 
-// _cgnat is the carrier-grade NAT range, which netip does not treat as private.
-var _cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// _refused lists the ranges that are not public even though they are global unicast addresses to the standard
+// library: "this network", carrier-grade NAT, IETF protocol assignments, benchmarking, reserved and broadcast
+// IPv4, and the IPv6 site-local, NAT64 and 6to4 ranges.
+var _refused = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("2002::/16"),
+}
 
-// CheckAddr returns an error when addr is not a public unicast address: loopback, private (RFC 1918 and fc00::/7),
-// link-local, CGNAT, unspecified and multicast addresses are refused.
+// CheckAddr returns an error unless addr is a public global unicast address. Loopback, private, link-local,
+// multicast, unspecified and broadcast addresses, and the special-use ranges in _refused, are refused.
 func CheckAddr(addr netip.Addr) error {
 	addr = addr.Unmap()
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() || addr.IsUnspecified() || _cgnat.Contains(addr) {
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return fmt.Errorf("dedup: address %s is not public", addr)
+	}
+	for _, p := range _refused {
+		if p.Contains(addr) {
+			return fmt.Errorf("dedup: address %s is not public", addr)
+		}
 	}
 	return nil
 }

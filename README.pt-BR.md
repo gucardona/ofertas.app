@@ -60,13 +60,13 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_COOKIE_SECURE` | `true` | `false` só para desenvolvimento local em http |
 | `OFERTAS_DEV` | `false` | permite CORS de `localhost:5173` |
 | `OFERTAS_INVITE_CODE` | vazio | um código fixo de cadastro aceito depois da primeira conta (no mínimo 8 caracteres). Opcional: o jeito normal são códigos de uso único de `ofertas invite [duração]` (no servidor, `sudo ofertas-invite`, depois de instalar o script como root: veja `docs/ops/vdi-setup.md`). Sem nenhum dos dois, o cadastro fecha depois do primeiro usuário |
-| `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | onde o listener interno escuta. Ele atende o `ofertas review` e nunca passa pelo proxy |
+| `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | onde o listener interno escuta. Ele atende o `ofertas review` e nunca passa pelo proxy. O host deve ser `127.0.0.1`, `::1` ou `localhost` |
 | `OFERTAS_INTERNAL_TOKEN` | vazio | token bearer do listener interno, no mínimo 32 caracteres. Vazio desliga o listener |
 | `OFERTAS_POLL_INTERVAL` | `5m` | de quanto em quanto tempo as fontes são lidas (uma duração do Go, no mínimo `1m`) |
 | `OFERTAS_REVIEW_DAILY_CAP` | `60` | máximo de chamadas de revisão do Claude por dia |
 | `OFERTAS_COLLECT` | `true` | `false` desliga as tarefas de fundo (sem ler fontes, sem notificações, sem resumo). Usado nos testes de ponta a ponta |
 | `OFERTAS_PUBLIC_URL` | vazio | o endereço público do app, como `https://ofertas.example`. Vai no botão "Abrir no app" das notificações e no rodapé do resumo. Vazio deixa esses links de fora |
-| `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | servidor ntfy que recebe os pushes |
+| `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | servidor ntfy que recebe os pushes. Precisa ser uma URL `https` |
 | `OFERTAS_NTFY_TOPIC` | vazio | tópico do ntfy, no mínimo 32 caracteres, aleatório: funciona como senha. Vazio desliga os pushes |
 | `OFERTAS_SMTP_ADDR` | vazio | servidor SMTP do resumo, `host:porta`, com STARTTLS |
 | `OFERTAS_SMTP_USER` | vazio | usuário SMTP, que também é o remetente |

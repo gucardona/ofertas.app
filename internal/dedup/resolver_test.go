@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -64,6 +66,27 @@ func TestCheckAddr(t *testing.T) {
 		{"v4 mapped loopback", "::ffff:127.0.0.1", true},
 		{"v4 mapped private", "::ffff:10.0.0.1", true},
 		{"v4 mapped public", "::ffff:8.8.8.8", false},
+		{"this network low", "0.0.0.1", true},
+		{"this network high", "0.255.255.255", true},
+		{"below 100.64 is not cgnat", "100.63.0.1", false},
+		{"ietf protocol assignments", "192.0.0.8", true},
+		{"outside 192.0.0.0/24", "192.0.1.1", false},
+		{"benchmarking low", "198.18.0.1", true},
+		{"benchmarking high", "198.19.255.254", true},
+		{"below benchmarking", "198.17.255.255", false},
+		{"above benchmarking", "198.20.0.1", false},
+		{"reserved low", "240.0.0.1", true},
+		{"reserved high", "255.255.255.254", true},
+		{"broadcast", "255.255.255.255", true},
+		{"unique local fc", "fc00::1", true},
+		{"unique local fd high", "fdff:ffff::1", true},
+		{"site local", "fec0::1", true},
+		{"site local high", "feff::1", true},
+		{"nat64", "64:ff9b::808:808", true},
+		{"nat64 mapped loopback", "64:ff9b::7f00:1", true},
+		{"6to4", "2002:808:808::1", true},
+		{"public next to 6to4", "2003::1", false},
+		{"link local multicast", "224.0.0.251", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,6 +107,59 @@ func TestDefaultClientRefusesLoopback(t *testing.T) {
 	r := &Resolver{DB: openDB(t), Now: time.Now}
 	if _, err := r.Resolve(context.Background(), srv.URL); err == nil {
 		t.Fatal("Resolve reached a loopback server through the default client")
+	}
+}
+
+// TestDefaultClientRefusesHostnameResolvingToLoopback checks that the guard runs on the resolved address, so a
+// name that points at the loopback interface is refused too, and the server behind it is never reached.
+func TestDefaultClientRefusesHostnameResolvingToLoopback(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{DB: openDB(t), Now: time.Now}
+	if _, err := r.Resolve(context.Background(), "http://localhost:"+port+"/"); err == nil {
+		t.Fatal("Resolve reached a server through a hostname that resolves to loopback")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the loopback server got %d requests, want 0", n)
+	}
+}
+
+// TestRedirectToAnotherLoopbackServerIsRefused checks that every hop of a redirect chain is checked: the first
+// server is allowed, the second is not, and the second must see no request.
+func TestRedirectToAnotherLoopbackServerIsRefused(t *testing.T) {
+	t.Parallel()
+	var second atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { second.Add(1) }))
+	t.Cleanup(target.Close)
+	var firstHits atomic.Int32
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstHits.Add(1)
+		http.Redirect(w, r, target.URL+"/secret", http.StatusFound)
+	}))
+	t.Cleanup(first.Close)
+
+	allowed := first.Listener.Addr().String()
+	control := func(network, address string, c syscall.RawConn) error {
+		if address == allowed {
+			return nil // stands for the one public address of the test
+		}
+		return Control(network, address, c)
+	}
+	r := &Resolver{Client: NewClient(control), DB: openDB(t), Now: time.Now}
+	if _, err := r.Resolve(context.Background(), first.URL+"/short"); err == nil {
+		t.Fatal("Resolve followed a redirect to a second loopback server")
+	}
+	if firstHits.Load() == 0 {
+		t.Fatal("the first server was never reached, so the test did not exercise the redirect")
+	}
+	if n := second.Load(); n != 0 {
+		t.Errorf("the second server got %d requests, want 0", n)
 	}
 }
 
