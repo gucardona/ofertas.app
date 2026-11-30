@@ -1,0 +1,17 @@
+.claude/*
+!.claude/settings.json
+.agents/
+
+/data/
+/ofertas
+/ofertas.exe
+web/node_modules/
+
+# web build: CI produces it; .gitkeep keeps the folder so go:embed compiles
+web/dist/*
+!web/dist/.gitkeep
+
+web/e2e-data/
+web/test-results/
+web/playwright-report/
+.superpowers/
