@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"mime"
@@ -15,21 +16,35 @@ import (
 	"time"
 )
 
+const (
+	// dialTimeout is how long connecting to the SMTP server may take.
+	dialTimeout = 10 * time.Second
+	// sendDeadline is how long a whole SMTP conversation may take.
+	sendDeadline = 30 * time.Second
+)
+
 // SendFunc has the signature of smtp.SendMail. Tests replace it.
 type SendFunc func(addr string, a smtp.Auth, from string, to []string, msg []byte) error
 
-// Mailer sends the digest over SMTP. The default send function is
-// smtp.SendMail, which upgrades the connection with STARTTLS when the server
-// offers it; PlainAuth additionally refuses to send the password over an
-// unencrypted connection to a remote host.
+// Mailer sends the digest over SMTP. The default send function dials with a
+// timeout, puts a deadline on the whole conversation and upgrades the
+// connection with STARTTLS when the server offers it; PlainAuth additionally
+// refuses to send the password over an unencrypted connection to a remote
+// host.
 type Mailer struct {
 	Addr     string
 	User     string
 	Password string
 	From     string
 	To       string
-	// SendFunc delivers the message; nil means smtp.SendMail.
+	// SendFunc delivers the message; nil means the built-in sender with the timeouts below.
 	SendFunc SendFunc
+	// DialTimeout limits connecting to the server; zero means 10 seconds.
+	DialTimeout time.Duration
+	// Deadline limits the whole conversation; zero means 30 seconds.
+	Deadline time.Duration
+	// dial connects to the server; tests replace it. It receives the dialer already set up.
+	dial func(d *net.Dialer, network, addr string) (net.Conn, error)
 	// Now returns the Date header time; nil means time.Now.
 	Now func() time.Time
 }
@@ -66,7 +81,7 @@ func (m Mailer) Send(subject, htmlBody, textBody string) error {
 		}
 		auth = smtp.PlainAuth("", m.User, m.Password, host)
 	}
-	send := smtp.SendMail
+	send := m.sendSMTP
 	if m.SendFunc != nil {
 		send = m.SendFunc
 	}
@@ -74,6 +89,71 @@ func (m Mailer) Send(subject, htmlBody, textBody string) error {
 		return fmt.Errorf("notify: send digest: %w", err)
 	}
 	return nil
+}
+
+// sendSMTP delivers msg to addr. The connection has a dial timeout and an overall deadline, and is upgraded
+// with STARTTLS when the server offers it.
+func (m Mailer) sendSMTP(addr string, a smtp.Auth, from string, to []string, msg []byte) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("smtp address: %w", err)
+	}
+	dialTO, deadline := m.DialTimeout, m.Deadline
+	if dialTO <= 0 {
+		dialTO = dialTimeout
+	}
+	if deadline <= 0 {
+		deadline = sendDeadline
+	}
+	d := &net.Dialer{Timeout: dialTO}
+	var conn net.Conn
+	if m.dial != nil {
+		conn, err = m.dial(d, "tcp", addr)
+	} else {
+		conn, err = d.Dial("tcp", addr)
+	}
+	if err != nil {
+		return fmt.Errorf("dial: %w", err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(deadline)); err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("set deadline: %w", err)
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("greeting: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("starttls: %w", err)
+		}
+	}
+	if a != nil {
+		if err := c.Auth(a); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range to {
+		if err := c.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 // parseAddress parses one e-mail address and rejects line breaks.

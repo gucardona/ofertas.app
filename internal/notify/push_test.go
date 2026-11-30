@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFormatBRL(t *testing.T) {
@@ -190,4 +191,15 @@ func TestNtfySend(t *testing.T) {
 			t.Errorf("error = %v", err)
 		}
 	})
+}
+
+func TestNtfyDefaultClientHasATimeout(t *testing.T) {
+	t.Parallel()
+	if got := (Ntfy{}).client().Timeout; got != 10*time.Second {
+		t.Errorf("default client timeout = %v, want 10s", got)
+	}
+	custom := &http.Client{Timeout: time.Second}
+	if got := (Ntfy{Client: custom}).client(); got != custom {
+		t.Error("a configured client must be used as is")
+	}
 }

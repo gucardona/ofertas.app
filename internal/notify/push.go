@@ -8,7 +8,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
+
+// pushTimeout is the time limit of one push request made with the default HTTP client.
+const pushTimeout = 10 * time.Second
 
 // maxPushTitle is the longest deal title, in characters, shown in a push.
 const maxPushTitle = 80
@@ -70,7 +74,7 @@ type Ntfy struct {
 	Server string
 	// Topic is the secret topic name.
 	Topic string
-	// Client is the HTTP client to use; nil means http.DefaultClient.
+	// Client is the HTTP client to use; nil means a client with a 10 second timeout.
 	Client *http.Client
 }
 
@@ -114,11 +118,7 @@ func (n Ntfy) Send(ctx context.Context, p Push) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := n.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := n.client().Do(req)
 	if err != nil {
 		return fmt.Errorf("publish push: %w", err)
 	}
@@ -128,4 +128,12 @@ func (n Ntfy) Send(ctx context.Context, p Push) error {
 		return fmt.Errorf("publish push: server answered %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// client returns the HTTP client to use.
+func (n Ntfy) client() *http.Client {
+	if n.Client != nil {
+		return n.Client
+	}
+	return &http.Client{Timeout: pushTimeout}
 }
