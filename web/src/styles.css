@@ -496,3 +496,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .collect-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
 .collect-bar .meta { margin: 0; color: var(--muted); font-size: 13px; }
 .collect-bar .chip { flex: none; }
+
+/* ---------- a deal that ended (struck out) or may have ended (dimmed) ---------- */
+.deal.ended .deal-title, .deal.ended .deal-price strong { text-decoration: line-through; }
+.deal.ended .deal-text, .deal.ended .deal-price, .deal.stale .deal-text, .deal.stale .deal-price { opacity: 0.55; }
