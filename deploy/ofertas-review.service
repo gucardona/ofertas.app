@@ -1,0 +1,10 @@
+[Unit]
+Description=ofertas.app Claude review (one pass)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=OFERTAS_INTERNAL_URL=http://127.0.0.1:8101
+# the token comes from ~/.config/ofertas/token (chmod 600) of the user running this unit
+ExecStart=/opt/ofertas/production/current/ofertas review
+TimeoutStartSec=5min
