@@ -145,3 +145,65 @@ func TestNeedsLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewState(t *testing.T) {
+	type body struct {
+		State      string  `json:"state"`
+		ResumesAt  *string `json:"resumes_at"`
+		CallsToday int     `json:"calls_today"`
+		DailyCap   int     `json:"daily_cap"`
+	}
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name  string
+		setup []string
+		want  body
+	}{
+		{name: "working", want: body{State: "ok", DailyCap: 60}},
+		{
+			name:  "daily cap used up: back at the next local midnight",
+			setup: []string{`INSERT INTO review_calls (day, calls) VALUES ('2026-11-30', 60)`},
+			want:  body{State: "cap", ResumesAt: str("2026-12-01T03:00:00Z"), CallsToday: 60, DailyCap: 60},
+		},
+		{
+			name: "plan limit with a reset time",
+			setup: []string{`INSERT INTO settings (key, value) VALUES ('review_paused_until', '2026-11-30T18:40:00Z'),
+				('review_paused_at', '2026-11-30T14:00:00Z')`},
+			want: body{State: "plan_limit", ResumesAt: str("2026-11-30T18:40:00Z"), DailyCap: 60},
+		},
+		{
+			name:  "plan limit without a reset time",
+			setup: []string{`INSERT INTO settings (key, value) VALUES ('review_paused_until', ''), ('review_paused_at', '2026-11-30T14:00:00Z')`},
+			want:  body{State: "plan_limit", DailyCap: 60},
+		},
+		{
+			name: "a reset time that already passed is not a pause any more",
+			setup: []string{`INSERT INTO settings (key, value) VALUES ('review_paused_until', '2026-11-30T14:30:00Z'),
+				('review_paused_at', '2026-11-30T12:00:00Z')`},
+			want: body{State: "ok", DailyCap: 60},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, ana := newApp(t, nil)
+			for _, q := range tt.setup {
+				app.Exec(q)
+			}
+			var got body
+			ana.Do("GET", "/api/review", nil, 200, &got)
+			if got.State != tt.want.State || got.CallsToday != tt.want.CallsToday || got.DailyCap != tt.want.DailyCap ||
+				(got.ResumesAt == nil) != (tt.want.ResumesAt == nil) ||
+				(got.ResumesAt != nil && *got.ResumesAt != *tt.want.ResumesAt) {
+				t.Errorf("review = %+v (resumes %v), want %+v (resumes %v)", got, deref(got.ResumesAt), tt.want, deref(tt.want.ResumesAt))
+			}
+		})
+	}
+}
+
+// deref shows a *string in a failure message.
+func deref(s *string) string {
+	if s == nil {
+		return "<nil>"
+	}
+	return *s
+}
