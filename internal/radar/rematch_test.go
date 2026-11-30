@@ -3,10 +3,12 @@ package radar
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
-// TestRematch checks which deals a topic is matched against and that no push is sent.
+// TestRematch checks which deals a topic is matched against, and that the matches of the last 24 hours are pushed
+// for an urgent topic, once.
 func TestRematch(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -14,9 +16,11 @@ func TestRematch(t *testing.T) {
 		paused      bool
 		urgent      bool
 		wantMatches int
+		wantPushes  []string
 	}{
-		{"recent deals match, old ones do not", false, true, 2},
-		{"paused topic is left alone", true, true, 0},
+		{"recent deals match, the last day is pushed", false, true, 3, []string{"TV LG OLED C6 nova · R$ 7.000,00"}},
+		{"a topic that is not urgent pushes nothing", false, false, 3, nil},
+		{"paused topic is left alone", true, true, 0, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -26,26 +30,23 @@ func TestRematch(t *testing.T) {
 				exec(t, e.db, `INSERT INTO deals (product_key, title, url, price_cents, first_seen_at)
 					VALUES (?, ?, 'https://x/', 700000, ?)`, key, title, seen)
 			}
-			insert("k1", "TV LG OLED C6", "2026-11-29T10:00:00Z")
+			insert("k0", "TV LG OLED C6 nova", "2026-11-30T12:00:00Z") // 3 h before _now: pushed
+			insert("k1", "TV LG OLED C6", "2026-11-29T10:00:00Z")      // 29 h: matched, too old to push
 			insert("k2", "Monitor OLED", "2026-11-24T16:00:00Z")
 			insert("k3", "TV LG OLED antiga", "2026-11-20T10:00:00Z") // older than 7 days
 			insert("k4", "Geladeira", "2026-11-30T10:00:00Z")
 			topic := e.addTopic(t, "OLED", tt.urgent, tt.paused, 0, "oled")
 
-			if err := e.Rematch(context.Background(), topic); err != nil {
-				t.Fatal(err)
+			for range 2 { // a second save of the topic does not push the same deals again
+				if err := e.Rematch(context.Background(), topic); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if n := count(t, e.db, `SELECT COUNT(*) FROM matches WHERE topic_id = ?`, topic); n != tt.wantMatches {
 				t.Errorf("matches = %d, want %d", n, tt.wantMatches)
 			}
-			if n := count(t, e.db, `SELECT COUNT(*) FROM matches WHERE verdict = 'yes' AND notified_at IS NULL`); n != 0 {
-				t.Errorf("%d yes matches would still be pushed", n)
-			}
-			if err := e.NotifyPending(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if n := len(e.push.pushes); n != 0 {
-				t.Errorf("pushes = %d, want 0", n)
+			if got := e.push.titles(); !reflect.DeepEqual(got, tt.wantPushes) {
+				t.Errorf("pushes = %q, want %q", got, tt.wantPushes)
 			}
 		})
 	}

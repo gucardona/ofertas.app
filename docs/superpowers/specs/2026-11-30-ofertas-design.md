@@ -125,6 +125,8 @@ One rule: each `(deal, topic)` notifies at most once, by push if the topic is ur
 the last 24 h, and appears in the next digest whatever the channel. A `maybe` that becomes `yes` later is treated the
 same way when it becomes `yes`, so a Claude `yes` on an older deal (for example after the daily cap) goes only to the
 digest.
+Saving a topic matches the deals of the last 7 days against it and then applies the same rule, so the recent
+matches of a new urgent topic are pushed too (#8; until then they went only to the digest).
 
 - **ntfy**, urgent topics only, published as JSON to `OFERTAS_NTFY_SERVER` (default `https://ntfy.sh`) on the topic
   `OFERTAS_NTFY_TOPIC`, a random string of at least 32 characters that acts as the password (Gustavo's choice: no

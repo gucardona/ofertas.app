@@ -175,16 +175,16 @@ func TestSaveRematchesRecentDeals(t *testing.T) {
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE topic_id = `+itoa(created.ID)+` AND verdict = 'yes'`); n != 1 {
 		t.Fatalf("%d yes matches after create, want 1 (deal 1 only: deal 2 is over the price, deal 3 is too old)", n)
 	}
-	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE notified_at IS NOT NULL`); n != 1 {
-		t.Errorf("a rematched yes must be marked notified so it goes to the digest, not to a push; got %d", n)
-	}
-	if got := len(app.Pushes().All()); got != 0 {
-		t.Errorf("%d pushes after a rematch, want 0", got)
+	if got := len(app.Pushes().All()); got != 1 {
+		t.Errorf("%d pushes after creating an urgent topic, want 1 (the deal that already matched)", got)
 	}
 
-	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{"name": "TV", "max_price_cents": 1000000, "all": []string{"oled", "c6"}}, 200, nil)
+	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{"name": "TV", "max_price_cents": 1000000, "urgent": true, "all": []string{"oled", "c6"}}, 200, nil)
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'yes'`); n != 2 {
 		t.Fatalf("%d yes matches after raising the ceiling, want 2", n)
+	}
+	if got := len(app.Pushes().All()); got != 2 {
+		t.Errorf("%d pushes after the edit, want 2 (deal 2 now matches; deal 1 is not pushed again)", got)
 	}
 }
 
