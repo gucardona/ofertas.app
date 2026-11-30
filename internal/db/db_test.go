@@ -107,8 +107,11 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 1 {
-		t.Errorf("user_version = %d, want latest %d (1)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 2 {
+		t.Errorf("user_version = %d, want latest %d (2)", v, latestVersion())
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'ended_at'`); n != 1 {
+		t.Error("deals.ended_at missing on a new database")
 	}
 }
 
@@ -151,7 +154,7 @@ func TestSeedSourcesAndSettings(t *testing.T) {
 }
 
 func TestOpenRefusesOtherSchemaVersions(t *testing.T) {
-	for _, other := range []int{2, 3, 9} {
+	for _, other := range []int{latestVersion() + 1, latestVersion() + 7} {
 		path := filepath.Join(testutil.TempDir(t), "t.db")
 		raw, err := sql.Open("sqlite", path)
 		if err != nil {
@@ -431,5 +434,40 @@ func TestStalePreMigrationCopyIsMovedAsideAndRefreshed(t *testing.T) {
 	var v int
 	if err := cp.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 1 {
 		t.Fatalf("fresh copy: version %d, err %v", v, err)
+	}
+}
+
+// TestMigration0002KeepsDealsAndAddsEndedAt checks the first migration on a database at the v1 baseline: the deals
+// stay, ended_at is added empty, and a copy of the v1 database is saved for a rollback.
+func TestMigration0002KeepsDealsAndAddsEndedAt(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	func() {
+		swapMigrations(t, nil) // build a v1 database, as production was before this migration
+		d, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = d.Close() }()
+		mustExec(t, d, `INSERT INTO deals (id, product_key, title, url) VALUES (1, 'k', 'TV LG OLED C6', 'https://x/')`)
+		if v := count(t, d, `PRAGMA user_version`); v != 1 {
+			t.Fatalf("baseline user_version = %d, want 1", v)
+		}
+	}()
+	_migrations = shipped
+
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 2 {
+		t.Errorf("user_version = %d, want 2", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM deals WHERE id = 1 AND title = 'TV LG OLED C6' AND ended_at IS NULL`); n != 1 {
+		t.Error("the deal did not survive the migration with ended_at empty")
+	}
+	if _, err := os.Stat(path + ".pre-v1.bak"); err != nil {
+		t.Errorf("no copy of the v1 database: %v", err)
 	}
 }
