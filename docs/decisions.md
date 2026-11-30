@@ -1,0 +1,17 @@
+# Decisions
+
+Every lasting decision about ofertas.app, newest first, with a link to where it is argued. New decisions get a line here in the same PR that makes them. A decision that replaces an older one says so, and the older line stays.
+
+## 2026-11
+
+| Date | Decision | Where |
+|---|---|---|
+| 2026-11-30 | `golang.org/x/net/html` is allowed as a dependency beyond the standard's two (`modernc.org/sqlite`, `golang.org/x/crypto`), to parse the Telegram channel pages. Parsing HTML with regular expressions would be fragile and unsafe. | [plan](superpowers/plans/2026-11-30-ofertas-v1.md) |
+| 2026-11-30 | The skeleton is copied from gastos.app: stack, layout, UI kit, auth, CI and deploy. The wallet pattern is dropped, since this is a personal app. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | v1 reads public sources only: four Telegram channel previews and Promobit. No WhatsApp, no Telegram account, no Pelando. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | Deduplication is deterministic: a product key from the final URL, with a title-and-price fallback, inside a 72 hour window. Claude is never asked whether two deals are the same. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | Claude reviews the uncertain matches through `ofertas review`, run by a systemd user timer under Gustavo's own Claude Code login. The app never calls Claude and holds no API key. The review has no tools, no MCP and an empty working directory, and returns only `yes` or `no` per pair. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | The internal API that serves `ofertas review` is a second listener on `127.0.0.1:8101`, guarded by a bearer token, and Caddy answers 404 for `/internal/*`. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | Pushes go through ntfy.sh on a random topic of at least 32 characters that acts as the password. The digest goes out by SMTP from a mailbox created only for this app. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | Creating a topic from a sentence through Claude, exclude-term suggestions and price-drop re-notification wait for v2. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
+| 2026-11-30 | The schema starts at version 1 with no migrations. Nothing is in production yet, so the baseline is free to take its final shape; from the first deploy on, rule 1 of [AGENTS.md](../AGENTS.md) applies. | [design](superpowers/specs/2026-11-30-ofertas-design.md) |
