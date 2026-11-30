@@ -53,7 +53,43 @@ type App struct {
 	internal *httptest.Server
 	s        *api.Server
 	pushes   *Pushes
+	mails    *Mails
 	channels *channels
+	radar    *radar.Radar
+}
+
+// Mails is the e-mail stand-in of a test app: it records every message, or fails when told to.
+type Mails struct {
+	mu      sync.Mutex
+	subject []string
+	html    []string
+	err     error
+}
+
+// Send records the message, or returns the error set with Fail.
+func (m *Mails) Send(subject, htmlBody, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return m.err
+	}
+	m.subject = append(m.subject, subject)
+	m.html = append(m.html, htmlBody)
+	return nil
+}
+
+// Subjects returns the subjects of the messages recorded so far.
+func (m *Mails) Subjects() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.subject...)
+}
+
+// Fail makes every later send fail with err; nil makes them work again.
+func (m *Mails) Fail(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.err = err
 }
 
 // Pushes is the ntfy stand-in of a test app: it records every push, or fails when told to.
@@ -122,11 +158,15 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 	}
 	bus := events.New()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a := &App{t: t, pushes: &Pushes{}, channels: &channels{known: map[string]bool{}}}
+	a := &App{t: t, pushes: &Pushes{}, mails: &Mails{}, channels: &channels{known: map[string]bool{}}}
 	r := &radar.Radar{DB: d, Cfg: cfg, Log: log, Now: func() time.Time { return a.s.Now() }}
 	if cfg.NtfyTopic != "" { // like main: no topic, no pushes
 		r.Ntfy = a.pushes
 	}
+	if cfg.DigestEnabled() { // like main: no SMTP settings, no digest
+		r.Mailer = a.mails
+	}
+	a.radar = r
 	a.s = api.New(d, cfg, bus, log, api.WithRadar(r), api.WithChannelCheck(a.channels.check))
 	spa := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>spa</title>")}}
 	a.srv = httptest.NewServer(a.s.Routes(spa))
@@ -134,6 +174,12 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 	t.Cleanup(func() { a.srv.Close(); a.internal.Close(); d.Close() }) //nolint:errcheck,gosec // moved unchanged, see docs/security.md
 	return a
 }
+
+// Mails returns the e-mails the app sent.
+func (a *App) Mails() *Mails { return a.mails }
+
+// Radar returns the app's radar, so a test can run a fetch round by hand.
+func (a *App) Radar() *radar.Radar { return a.radar }
 
 // Pushes returns the recorder that stands in for ntfy.
 func (a *App) Pushes() *Pushes { return a.pushes }

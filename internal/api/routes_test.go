@@ -57,6 +57,7 @@ var routeTable = []probe{
 	{"GET", "/api/settings", "user", 401, 200, [2]string{"unauthenticated", ""}},
 	{"PUT", "/api/settings", "user", 401, 200, [2]string{"unauthenticated", ""}},
 	{"POST", "/api/settings/ntfy-test", "user", 401, 409, [2]string{"unauthenticated", "conflict"}},
+	{"POST", "/api/settings/digest-test", "user", 401, 409, [2]string{"unauthenticated", "conflict"}},
 	{"GET", "/api/collect", "user", 401, 200, [2]string{"unauthenticated", ""}},
 	{"GET", "/api/review", "user", 401, 200, [2]string{"unauthenticated", ""}},
 	{"POST", "/api/matches/decide", "user", 401, 400, [2]string{"unauthenticated", "validation"}},

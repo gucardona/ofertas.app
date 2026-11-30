@@ -160,6 +160,32 @@ describe("Settings, avisos", () => {
     expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(2);
   });
 
+  it("the test digest is sent from its own row and its result told in a toast", async () => {
+    const fetch = mockFetch({ body: { ok: true } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar resumo de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Resumo de teste enviado. Veja seu e-mail."));
+    expect(fetch.mock.calls.find((c) => c[0] === "/api/settings/digest-test")?.[1]?.method).toBe("POST");
+  });
+
+  it("the test digest row is off when the e-mail is not configured on the server (the digest row above says why)", async () => {
+    mockFetch({}, { digest_configured: false, digest_enabled: false });
+    renderSettings();
+    expect((await screen.findByRole("button", { name: /Enviar resumo de teste/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a failed test digest offers Tentar de novo, and a second tap while it is out sends nothing", async () => {
+    let failing = true;
+    const fetch = mockFetch((url) => (url === "/api/settings/digest-test" && failing ? { status: 502, body: { error: { code: "upstream", message: "Não foi possível enviar o resumo de teste.", fields: {} } } } : { status: 200, body: { ok: true } }));
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar resumo de teste" }));
+    const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+    failing = false;
+    await user.click(retry);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Resumo de teste enviado"));
+    expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/digest-test")).toHaveLength(2);
+  });
+
   it("the hour is a text field with a numeric keyboard, not a number input with spinners", async () => {
     mockFetch();
     renderSettings();

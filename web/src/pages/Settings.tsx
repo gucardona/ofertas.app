@@ -58,6 +58,7 @@ function Alerts() {
   const [hour, setHour] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
   const [sending, setSending] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
   const s = settings.data;
   if (!s) return null;
 
@@ -72,6 +73,20 @@ function Alerts() {
       toast(errorMessage(e), { action: { label: "Tentar de novo", run: () => void sendTest() } });
     } finally {
       setSending(false);
+    }
+  }
+
+  /** The same for the test digest: it goes to the e-mail address of the digest, and the toast says to look there. */
+  async function sendDigestTest() {
+    if (sendingDigest) return;
+    setSendingDigest(true);
+    try {
+      await api.post("/settings/digest-test");
+      toast("Resumo de teste enviado. Veja seu e-mail.");
+    } catch (e) {
+      toast(errorMessage(e), { action: { label: "Tentar de novo", run: () => void sendDigestTest() } });
+    } finally {
+      setSendingDigest(false);
     }
   }
 
@@ -102,6 +117,11 @@ function Alerts() {
           />
           <span className="muted" aria-hidden="true">h</span>
         </div>
+        <ListRow
+          label="Enviar resumo de teste"
+          value={sendingDigest ? "Enviando…" : undefined}
+          onClick={() => void sendDigestTest()} disabled={sendingDigest || !s.digest_configured} chevron={!sendingDigest && s.digest_configured}
+        />
         <div className="list-row"><span className="lr-label">Claude hoje: {s.review_calls_today} de {s.review_daily_cap} consultas</span></div>
       </ListGroup>
       {problem && <p className="error" id="digest-hour-error" role="alert">{problem}</p>}

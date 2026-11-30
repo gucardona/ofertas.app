@@ -3,6 +3,7 @@ package radar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -255,4 +256,64 @@ func TestDigestUnknownPriceRendersSemPreco(t *testing.T) {
 	if contains(e.mail.html[0]+e.mail.text[0], "R$ 0,00") {
 		t.Error("a zero price was printed")
 	}
+}
+
+// TestSendTestDigest checks the test digest: it sends the latest confirmed deals even if they went out already, says
+// it is a test, falls back to a sample deal, and never marks anything as sent.
+func TestSendTestDigest(t *testing.T) {
+	t.Parallel()
+	t.Run("latest confirmed deals, already sent or not", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		topic := e.addTopic(t, "TV", false, false, 0, "tv")
+		for i, seen := range []string{"2026-11-30T10:00:00Z", "2026-11-30T11:00:00Z"} {
+			exec(t, e.db, `INSERT INTO deals (id, product_key, title, url, price_cents, first_seen_at) VALUES (?, ?, ?, 'https://x/', 100000, ?)`,
+				i+1, "k"+string(rune('a'+i)), "TV "+string(rune('A'+i)), seen)
+			exec(t, e.db, `INSERT INTO matches (deal_id, topic_id, verdict, decided_by, digest_at, created_at) VALUES (?, ?, 'yes', 'rules', ?, ?)`,
+				i+1, topic, seen, seen) // both already went out in a digest
+		}
+		exec(t, e.db, `UPDATE matches SET hidden_at = '2026-11-30T12:00:00Z' WHERE deal_id = 1`)
+
+		if err := e.SendTestDigest(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.mail.subjects) != 1 || !strings.HasPrefix(e.mail.subjects[0], "[Teste] Ofertas de hoje") {
+			t.Fatalf("subjects = %q, want one starting with [Teste]", e.mail.subjects)
+		}
+		if !strings.Contains(e.mail.html[0], "TV B") || strings.Contains(e.mail.html[0], "TV A") {
+			t.Error("the test digest should hold the visible confirmed deal (TV B) and not the hidden one (TV A)")
+		}
+		if n := count(t, e.db, `SELECT COUNT(*) FROM matches WHERE digest_at IS NULL`); n != 0 {
+			t.Errorf("%d matches changed", n)
+		}
+		if got := str(t, e.db, `SELECT COALESCE((SELECT value FROM settings WHERE key = 'digest_last_sent'), '')`); got != "" {
+			t.Errorf("digest_last_sent = %q: a test must not use up the day's digest", got)
+		}
+	})
+	t.Run("a sample deal when there is nothing", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		if err := e.SendTestDigest(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.mail.html) != 1 || !strings.Contains(e.mail.html[0], "Oferta de exemplo") {
+			t.Fatalf("html = %q, want the sample deal", e.mail.html)
+		}
+	})
+	t.Run("no mailer", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.Mailer = nil
+		if err := e.SendTestDigest(context.Background()); !errors.Is(err, ErrNoMailer) {
+			t.Errorf("error = %v, want ErrNoMailer", err)
+		}
+	})
+	t.Run("a failed send is returned", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.mail.err = errors.New("smtp down")
+		if err := e.SendTestDigest(context.Background()); err == nil {
+			t.Error("want an error")
+		}
+	})
 }
