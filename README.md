@@ -72,6 +72,7 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_SMTP_USER` | empty | SMTP user, which is also the sender |
 | `OFERTAS_SMTP_PASSWORD` | empty | SMTP password (an app password of a mailbox made only for this app) |
 | `OFERTAS_DIGEST_TO` | empty | where the digest goes. The four `OFERTAS_SMTP_*` and `OFERTAS_DIGEST_TO` settings are all set or all empty; empty turns the digest off |
+| `OFERTAS_DIGEST_FROM` | the SMTP user | sender of the digest, such as `Ofertas <ofertas@example.com>`. Needed when the SMTP user is not an address (Resend's is `resend`) |
 
 ## Tests
 

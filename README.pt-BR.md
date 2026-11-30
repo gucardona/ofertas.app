@@ -72,6 +72,7 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_SMTP_USER` | vazio | usuário SMTP, que também é o remetente |
 | `OFERTAS_SMTP_PASSWORD` | vazio | senha SMTP (uma senha de app de uma caixa criada só para este app) |
 | `OFERTAS_DIGEST_TO` | vazio | para onde vai o resumo. As quatro variáveis `OFERTAS_SMTP_*` e `OFERTAS_DIGEST_TO` ficam todas preenchidas ou todas vazias; vazio desliga o resumo |
+| `OFERTAS_DIGEST_FROM` | o usuário SMTP | remetente do resumo, como `Ofertas <ofertas@example.com>`. Necessário quando o usuário SMTP não é um endereço (no Resend é `resend`) |
 
 ## Testes
 
