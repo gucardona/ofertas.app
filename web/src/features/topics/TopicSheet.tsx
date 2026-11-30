@@ -114,7 +114,12 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
           <div className="advanced-body">
             <div className="term-field">
               <label htmlFor="topic-path" className="sheet-sub">Caminho</label>
-              <input id="topic-path" className="text-input" maxLength={120} placeholder="Informática / Placas de vídeo" {...bad("path")} value={path} onChange={(e) => setPath(e.target.value)} />
+              <input
+                id="topic-path" className="text-input" maxLength={120} placeholder="Ex.: Eletrônicos / TVs" {...bad("path")}
+                aria-describedby={fields.path ? "topic-path-error topic-path-hint" : "topic-path-hint"}
+                value={path} onChange={(e) => setPath(e.target.value)}
+              />
+              <p className="meta" id="topic-path-hint">Só para organizar a lista. Não muda o filtro.</p>
               {err("path")}
             </div>
             <div className="term-field">

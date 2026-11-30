@@ -58,7 +58,7 @@ export function Login() {
         {register && row("name", "Como você gostaria de ser chamado?", <input id="name" className="desc-input" placeholder="seu nome" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />, "name", true)}
         {row("email", "E-mail", <input id="email" className="desc-input" type="email" placeholder="voce@exemplo.com" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />, "email")}
         {row("password", "Senha", <input id="password" className="desc-input" type="password" placeholder={register ? "8 ou mais caracteres" : "sua senha"} autoComplete={register ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} />, "password")}
-        {register && row("confirm", "Repita a senha", <input id="confirm" className="desc-input" type="password" placeholder="a mesma senha" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />, "confirm", true)}
+        {register && row("confirm", "Repita a senha", <input id="confirm" className="desc-input" type="password" placeholder="a mesma senha" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />, "confirm")}
         {register && mode === "code" && row("invite", "Código de convite", <input id="invite" className="desc-input" placeholder="recebido de quem convidou" autoComplete="off" value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} />, "inviteCode", true)}
         {general && <p className="error" role="alert">{general}</p>}
         <button type="submit" className="btn full" disabled={busy}>{register ? "Criar conta" : "Entrar"}</button>

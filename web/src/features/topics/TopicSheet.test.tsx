@@ -88,6 +88,14 @@ describe("TopicSheet, new", () => {
     expect(screen.getByLabelText("Caminho")).toBeTruthy();
   });
 
+  it("the path field says it only organizes the list", () => {
+    setup("new");
+    const path = screen.getByLabelText("Caminho") as HTMLInputElement;
+    expect(path.placeholder).toBe("Ex.: Eletrônicos / TVs");
+    const hint = document.getElementById(path.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toBe("Só para organizar a lista. Não muda o filtro.");
+  });
+
   it("the price field is numeric on a phone keyboard", () => {
     setup("new");
     expect(screen.getByLabelText("Preço máximo (R$)").getAttribute("inputmode")).toBe("numeric");
