@@ -237,3 +237,17 @@ func TestDeleteTopicCascadesMatches(t *testing.T) {
 
 // itoa formats n for a URL.
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestSaveClearsManualDecisions(t *testing.T) {
+	app, ana := newApp(t)
+	var created topicBody
+	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "all": []string{"oled"}}, 201, &created)
+	app.Exec(`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (1, 'a', 'Monitor', 'https://a.example/1', ?)`, httpx.Stamp(now))
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, manual_at, created_at) VALUES (1, ?, 'no', 'rules', ?, ?)`,
+		created.ID, httpx.Stamp(now), httpx.Stamp(now))
+
+	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{"name": "TV", "all": []string{"oled", "lg"}}, 200, nil)
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE manual_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d manual decisions kept after the topic changed, want 0", n)
+	}
+}

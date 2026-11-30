@@ -175,9 +175,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return httpx.ErrNotFound
 		}
-		// the rules changed, so what Claude decided under the old ones no longer stands
+		// the rules changed, so what Claude or a person decided under the old ones no longer stands
 		if _, err := tx.ExecContext(r.Context(),
-			`UPDATE matches SET decided_by = 'rules', review_issued_at = NULL WHERE topic_id = ?`, id); err != nil {
+			`UPDATE matches SET decided_by = 'rules', review_issued_at = NULL, manual_at = NULL WHERE topic_id = ?`, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM topic_terms WHERE topic_id = ?`, id); err != nil {
