@@ -55,6 +55,15 @@ describe("CollectBar", () => {
     expect(screen.getByRole("button", { name: "Buscar agora" })).toHaveProperty("disabled", false);
   });
 
+  it("refreshes the deals when a round ran that it did not start, even with the live connection down", async () => {
+    const next: Collect = { ...idle, last_run_at: "2026-11-30T17:45:00Z", next_run_at: "2026-11-30T17:50:00Z" };
+    let polls = 0;
+    mockFetch((url) => (url === "/api/collect" ? { body: polls++ === 0 ? idle : next } : {}));
+    const { qc } = renderApp(<CollectBar pollIdleMs={10} />);
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["data"] }));
+  });
+
   it("is hidden when collection is off on the server", async () => {
     const fetch = serve([{ enabled: false, running: false, last_run_at: null, next_run_at: null }]);
     const { container } = renderApp(<CollectBar />);

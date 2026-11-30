@@ -61,6 +61,12 @@ func (r *Radar) CheckEnded(ctx context.Context) error {
 		return fmt.Errorf("radar: load deals to check: %w", err)
 	}
 
+	ended := false
+	defer func() {
+		if ended {
+			r.changed()
+		}
+	}()
 	for _, c := range checks {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -77,6 +83,7 @@ func (r *Radar) CheckEnded(ctx context.Context) error {
 			now.Format(timeLayout), c.id); err != nil {
 			return fmt.Errorf("radar: mark deal ended: %w", err)
 		}
+		ended = true
 	}
 	return nil
 }

@@ -73,6 +73,9 @@ type Radar struct {
 	Jitter func() time.Duration
 	// After returns a channel that receives after d; nil means time.After. Tests replace it.
 	After func(d time.Duration) <-chan time.Time
+	// OnChange is called when a background job changed what the screens show (a fetch round, a deal that ended), so
+	// the open screens can refresh without a reload; nil does nothing.
+	OnChange func()
 	// OfferStatus returns the Promobit status of an offer page; nil means the real Promobit. Tests replace it.
 	OfferStatus func(ctx context.Context, url string) (string, error)
 
@@ -171,7 +174,15 @@ func (r *Radar) RunOnce(ctx context.Context) error {
 	if err := r.NotifyPending(ctx); err != nil && ctx.Err() == nil {
 		r.Log.Error("push", "err", err)
 	}
+	r.changed()
 	return nil
+}
+
+// changed tells the open screens that the data changed, when OnChange is set.
+func (r *Radar) changed() {
+	if r.OnChange != nil {
+		r.OnChange()
+	}
 }
 
 // loadSources returns the enabled sources, oldest first.

@@ -20,11 +20,21 @@ export function CollectBar({ pollRunningMs = 2_000, pollIdleMs = 30_000 }: { pol
   const [asking, setAsking] = useState(false);
   const running = !!collect.data?.running;
   const wasRunning = useRef(false);
+  const lastRun = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     if (wasRunning.current && !running) void qc.invalidateQueries({ queryKey: ["data"] });
     wasRunning.current = running;
   }, [running, qc]);
+
+  // A round the live connection did not announce (it was down, or the round ended between two polls) still shows up
+  // as a new last_run_at: refetch the deals then. The first value seen is the baseline, not a change.
+  const lastRunAt = collect.data?.last_run_at ?? null;
+  useEffect(() => {
+    if (!collect.data) return;
+    if (lastRun.current !== undefined && lastRun.current !== lastRunAt) void qc.invalidateQueries({ queryKey: ["data"] });
+    lastRun.current = lastRunAt;
+  }, [collect.data, lastRunAt, qc]);
 
   const c = collect.data;
   if (!c?.enabled) return null;

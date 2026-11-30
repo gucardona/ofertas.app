@@ -25,7 +25,7 @@ export function renderApp(ui: ReactElement, ctx: AppCtx = appCtx(), route = "/")
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...r, toast };
+  return { ...r, toast, qc };
 }
 
 type Reply = { status?: number; body?: unknown };

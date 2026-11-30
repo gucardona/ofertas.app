@@ -125,6 +125,25 @@ func IsUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint")
 }
 
+// NotifyAll tells every open connection of every user that something changed, for changes that no request made:
+// a fetch round, an end check, the Claude review.
+func (s *Env) NotifyAll(ctx context.Context) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM users`)
+	if err != nil {
+		s.Log.ErrorContext(ctx, "list users to notify", "err", err)
+		return
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	s.NotifyUsers(ids...)
+}
+
 // NotifyUsers tells every open connection of these users that something changed.
 func (s *Env) NotifyUsers(ids ...int64) { s.Bus.Notify(ids...) }
 
