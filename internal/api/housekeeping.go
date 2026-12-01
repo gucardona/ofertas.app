@@ -9,7 +9,8 @@ import (
 	"ofertas/internal/api/httpx"
 )
 
-// Housekeeping removes expired sessions, old invite codes, deals older than 30 days that have no yes match and
+// Housekeeping removes expired sessions, old invite codes, deals older than 30 days that have no yes match, deals
+// that ended more than 30 days ago whatever their verdict (their matches and posts go with them by cascade) and
 // short links older than 7 days, and ensures a daily backup, until ctx is cancelled.
 func (s *Server) Housekeeping(ctx context.Context, every time.Duration) {
 	s.HousekeepOnce(ctx)
@@ -37,8 +38,9 @@ func (s *Server) HousekeepOnce(ctx context.Context) {
 	}
 	monthAgo := now.AddDate(0, 0, -30).Format(httpx.TSLayout)
 	if _, err := s.DB.ExecContext(ctx,
-		`DELETE FROM deals WHERE first_seen_at < ? AND NOT EXISTS (SELECT 1 FROM matches WHERE deal_id = deals.id AND verdict = 'yes')`,
-		monthAgo); err != nil && ctx.Err() == nil {
+		`DELETE FROM deals WHERE ended_at < ?
+		    OR (first_seen_at < ? AND NOT EXISTS (SELECT 1 FROM matches WHERE deal_id = deals.id AND verdict = 'yes'))`,
+		monthAgo, monthAgo); err != nil && ctx.Err() == nil {
 		s.Log.Error("clean up deals", "err", err)
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM short_links WHERE resolved_at < ?`, weekAgo); err != nil && ctx.Err() == nil {

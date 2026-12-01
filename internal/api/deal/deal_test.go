@@ -356,3 +356,91 @@ func TestListKeepsMatchesAfterUnfollowAndSwitchOff(t *testing.T) {
 		t.Errorf("after unfollowing: %d deals, want the existing match kept", len(out.Deals))
 	}
 }
+
+// ids returns the deal ids of a list response, in order.
+func (l listResponse) ids() []int64 {
+	out := []int64{}
+	for _, d := range l.Deals {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
+// TestTwoPeopleWithDifferentLimitsSeeDifferentLists checks that the same deal, ended five days ago, is gone from the
+// list of the person with the 3-day default and still in the list of the person who chose 7 days.
+func TestTwoPeopleWithDifferentLimitsSeeDifferentLists(t *testing.T) {
+	app, ana, bia := twoReaders(t)
+	app.Exec(`UPDATE deals SET ended_at = ? WHERE id = 1`, httpx.Stamp(now.Add(-5*24*time.Hour)))
+	app.Exec(`UPDATE users SET ended_ttl_days = 7 WHERE id = ?`, bia.User.ID)
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	if got := out.ids(); len(got) != 0 {
+		t.Errorf("Ana (3 days) sees %v, want nothing", got)
+	}
+	bia.Do("GET", "/api/deals", nil, 200, &out)
+	if got, want := out.ids(), []int64{1}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Bia (7 days) sees %v, want %v", got, want)
+	}
+}
+
+// TestListHidesEndedDealsPastTheLimit checks one ended deal against several limits: the deal ended five days ago.
+func TestListHidesEndedDealsPastTheLimit(t *testing.T) {
+	app, ana, _ := twoReaders(t)
+	app.Exec(`UPDATE deals SET ended_at = ? WHERE id = 1`, httpx.Stamp(now.Add(-5*24*time.Hour)))
+	tests := []struct {
+		name string
+		give int
+		want []int64
+	}{
+		{"default of 3 days hides it", 3, []int64{}},
+		{"7 days keeps it", 7, []int64{1}},
+		{"30 days keeps it", 30, []int64{1}},
+		{"never hide keeps it", 0, []int64{1}},
+		{"5 days keeps it, the edge", 5, []int64{1}},
+		{"1 day hides it", 1, []int64{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app.Exec(`UPDATE users SET ended_ttl_days = ? WHERE id = ?`, tt.give, ana.User.ID)
+			var out listResponse
+			ana.Do("GET", "/api/deals", nil, 200, &out)
+			if got := out.ids(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Ana with %d days sees %v, want %v", tt.give, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestListKeepsDealsThatEndedInsideTheLimit checks that a deal ended one day ago still shows, struck through.
+func TestListKeepsDealsThatEndedInsideTheLimit(t *testing.T) {
+	app, ana, _ := twoReaders(t)
+	app.Exec(`UPDATE deals SET ended_at = ? WHERE id = 1`, httpx.Stamp(now.Add(-24*time.Hour)))
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 1 || out.Deals[0].EndedAt == nil {
+		t.Errorf("deals = %+v, want the ended deal inside the 3-day limit", out.Deals)
+	}
+}
+
+// TestListLimitAppliesToTopicFilterAndReviewCount checks that the same limit leaves an ended deal out of the topic
+// filter and of review_count, and that review_count counts it again when the limit is lifted.
+func TestListLimitAppliesToTopicFilterAndReviewCount(t *testing.T) {
+	app, ana := newApp(t)
+	seed(app)
+	app.Exec(`UPDATE deals SET ended_at = ? WHERE id IN (1, 2)`, httpx.Stamp(now.Add(-5*24*time.Hour)))
+
+	var out listResponse
+	ana.Do("GET", "/api/deals?topic=1", nil, 200, &out)
+	if len(out.Deals) != 0 || out.ReviewCount != 0 {
+		t.Errorf("topic 1 with the 3-day limit: deals %v, review_count %d; want none and 0", out.ids(), out.ReviewCount)
+	}
+	ana.Do("GET", "/api/deals?status=review", nil, 200, &out)
+	if len(out.Deals) != 0 {
+		t.Errorf("review list = %v, want the ended maybe left out", out.ids())
+	}
+	app.Exec(`UPDATE users SET ended_ttl_days = 0 WHERE id = ?`, ana.User.ID)
+	ana.Do("GET", "/api/deals?topic=1", nil, 200, &out)
+	if want := []int64{1}; !reflect.DeepEqual(out.ids(), want) || out.ReviewCount != 1 {
+		t.Errorf("topic 1, never hide: deals %v, review_count %d; want %v and 1", out.ids(), out.ReviewCount, want)
+	}
+}

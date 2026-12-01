@@ -2,6 +2,7 @@
 package deal
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -52,7 +53,9 @@ type dealDTO struct {
 	Hidden  bool     `json:"hidden"`
 }
 
-// list returns the matches of the caller's topics of one status, newest deal first, at most 200. A deal names only
+// list returns the matches of the caller's topics of one status, newest deal first, at most 200. A deal that ended
+// more than the caller's ended_ttl_days ago is left out (0 means never), also from the topic filter and from
+// review_count. A deal names only
 // the sources the caller follows, switched on or off, so nobody learns which other channels exist. Hidden matches are left out unless
 // hidden=1. The review list and review_count leave out paused topics. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
@@ -79,6 +82,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		withHidden = 1
 	}
 	userID := httpx.UserIDFrom(r.Context())
+	endedCutoff, err := h.endedCutoff(r.Context(), userID)
+	if err != nil {
+		return err
+	}
 
 	rows, err := h.DB.QueryContext(r.Context(),
 		`SELECT d.id, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
@@ -93,8 +100,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = ? AND (? = 0 OR m.topic_id = ?) AND (? = 1 OR m.hidden_at IS NULL)
 		   AND (m.verdict = 'yes' OR t.paused = 0) AND t.user_id = ?
+		   AND (? = '' OR d.ended_at IS NULL OR d.ended_at >= ?)
 		 ORDER BY d.first_seen_at DESC, d.id DESC, t.id LIMIT ?`,
-		userID, verdict, topicID, topicID, withHidden, userID, listLimit)
+		userID, verdict, topicID, topicID, withHidden, userID, endedCutoff, endedCutoff, listLimit)
 	if err != nil {
 		return err
 	}
@@ -119,14 +127,27 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 	var review int
 	if err := h.DB.QueryRowContext(r.Context(),
-		`SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		`SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id JOIN deals d ON d.id = m.deal_id
 		 WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0 AND (? = 0 OR m.topic_id = ?)
-		   AND t.user_id = ?`,
-		topicID, topicID, userID).Scan(&review); err != nil {
+		   AND t.user_id = ? AND (? = '' OR d.ended_at IS NULL OR d.ended_at >= ?)`,
+		topicID, topicID, userID, endedCutoff, endedCutoff).Scan(&review); err != nil {
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deals": deals, "review_count": review})
 	return nil
+}
+
+// endedCutoff returns the stamp before which a deal that ended is too old for the person's list, from their
+// ended_ttl_days, or "" when the limit is 0 (never hide).
+func (h *Handler) endedCutoff(ctx context.Context, userID int64) (string, error) {
+	var days int
+	if err := h.DB.QueryRowContext(ctx, `SELECT ended_ttl_days FROM users WHERE id = ?`, userID).Scan(&days); err != nil {
+		return "", err
+	}
+	if days == 0 {
+		return "", nil
+	}
+	return httpx.Stamp(h.Now().AddDate(0, 0, -days)), nil
 }
 
 // pair identifies one match.
