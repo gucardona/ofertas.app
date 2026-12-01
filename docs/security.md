@@ -7,13 +7,15 @@ To report a vulnerability, use GitHub's private reporting (Security > Report a v
 ## What it protects
 
 - The account: passwords (bcrypt) and session tokens (only the SHA-256 is stored).
-- What the person is interested in: the topics, and which deals matched them.
-- The secrets of the server, all in the root-only env file: the internal token, the ntfy topic and the SMTP password of a mailbox made only for this app.
+- What each person is interested in: their topics, and which deals matched them. Nobody sees another person's topics or matches.
+- Each person's push code (their ntfy topic, which works as a password) and their digest address.
+- The secrets of the server, in the root-only env file: the internal token, the SMTP password of the sending service and, for the first account only, the default ntfy topic.
 - The production server and the deploy path into it.
 
 ## From whom
 
 - Someone on the internet with no account.
+- An invited person who tries to read or change another person's data, or to reach what only the administrator has.
 - Whoever posts in a watched Telegram channel, or on a deal page: they control the text the app reads, and the links it follows.
 - A malicious or hijacked dependency, GitHub Action or npm package.
 - A coding agent with too much access to secrets on the developer's machine.
@@ -29,8 +31,8 @@ Scraped HTML, deal text and redirect targets. Controls:
 - **`http(s)` only**: a link that is not an absolute http or https URL is dropped wherever it appears.
 - **The web app** escapes everything it renders (React) and runs under a strict CSP.
 - **E-mail** is built with `html/template`, has a fixed subject with no deal text in the headers, and links only to http(s). It is sent through Resend's SMTP relay with an API key that can only send, so the secret on the server opens no mailbox.
-- **Pushes** are published as JSON to ntfy, never assembled into a URL or a shell command, with a 10 second timeout. The server must be https (`OFERTAS_NTFY_SERVER`).
-- **The Claude worker is a trust boundary** (`internal/review`): `claude -p --tools "" --strict-mcp-config --setting-sources ""` from an empty directory under a private `/tmp`. Deal text is passed between delimiters, with `<` and `>` removed so it cannot close them, and the prompt says it is untrusted data. There is no JSON schema flag: the output is constrained by filters on both sides. The worker keeps only `yes`/`no` verdicts for pairs it was given, and the server accepts only pairs it handed out in the last hour that are still `maybe`, and stores no free text from Claude.
+- **Pushes** are published as JSON to ntfy, never assembled into a URL or a shell command, with a 10 second timeout. The server must be https (`OFERTAS_NTFY_SERVER`). Each push goes to the push code of the account that owns the topic.
+- **The Claude worker is a trust boundary** (`internal/review`): `claude -p --tools "" --strict-mcp-config --setting-sources ""` from an empty directory under a private `/tmp`. Deal text is passed between delimiters, with `<` and `>` removed so it cannot close them, and the prompt says it is untrusted data. Topic names and terms are typed by a person, so they are untrusted too and sit between delimiters under the same instruction. There is no JSON schema flag: the output is constrained by filters on both sides. The worker keeps only `yes`/`no` verdicts for pairs it was given, and the server accepts only pairs it handed out in the last hour that are still `maybe`, and stores no free text from Claude.
 - **The worker's account**: `ofertas review` runs as the system user `ofertas-review`, which holds only the Claude Code login, under a hardened unit (`deploy/ofertas-review.service`). It never runs as Gustavo's own account.
 - **The internal API** is a separate listener on a loopback address, so Caddy never reaches it, and it checks a bearer token with `subtle.ConstantTimeCompare`. The config refuses a non-loopback `OFERTAS_INTERNAL_ADDR`. Caddy also answers 404 for `/internal/*`.
 
@@ -46,8 +48,15 @@ Scraped HTML, deal text and redirect targets. Controls:
 
 **Authorization**
 
-- Every data route goes through `RequireUser`. The app is personal: there are no wallets or roles.
-- Sign-up closes after the first user unless there is an invite code. Codes are single-use and stored hashed.
+- Every data route goes through `RequireUser`.
+- **Ownership.** Every query that reads or writes a topic, a match or a user setting is restricted to the caller. Another person's id gives 404, never 403, so it does not say whether the row exists. A test per route uses two users to check it. Deals are public data found once; a match is a deal seen through one topic, so it belongs to the topic's owner.
+- **Administrator.** `users.is_admin` is the only role. The first account ever is the administrator (the migration marks the existing first account, and sign-up on an empty database sets it). Nothing in the API grants it: an invited account is never an administrator.
+- **Per-user secrets.** `GET /api/settings` returns the caller's own push code and no route returns anyone else's. The code is never logged. "Gerar novo código" in Ajustes replaces it if it leaks.
+- **Invites.** Sign-up closes after the first account unless the person has an invite code. Codes are made only on the VPS (`sudo ofertas-invite`), never inside the app. Every code is unique and single-use: 12 characters of a 30-symbol alphabet, stored only as a SHA-256 hash that is the table's primary key, and consumed by one atomic `UPDATE` so concurrent sign-ups cannot reuse it. They expire (24 hours by default, at most 7 days). The fixed reusable code `OFERTAS_INVITE_CODE` is gone: if the variable is still set, the server starts, logs one warning and ignores it (the value is never kept or logged), so it opens nothing.
+- **Abuse limits.** The test push, the test digest and the code rotation are limited to 3 an hour per person, each counted on its own. Sign-up has its own rate limit per IP, and login is limited as above. A person owns at most 30 topics. The rate limiters are in memory, so a restart resets them.
+- **Sources.** Until per-person sources (stage 2) exist, only the administrator can add, turn off or remove a source (the check reads `users.is_admin` from the database on every request); everyone can read the list. Do not invite anyone before stage 2.
+- **First deploy on an empty database.** As always, the first visitor who signs up becomes the administrator, so open the app and create the account right after the first deploy. At the next start, `SeedAdmin` copies `OFERTAS_DIGEST_TO` (and `OFERTAS_NTFY_TOPIC`) into that account. On a fresh install sign-up gives the first account a random push code; the env topic reaches only an account that already exists (the upgrade path).
+- **The digest address is typed by the person and not verified.** It is checked with `net/mail` (one address, at most 254 characters, no line breaks) and only the address is stored. The mail content is the app's own template, and the limits above bound what a wrong address can cost.
 
 **Data**
 
@@ -69,10 +78,14 @@ Scraped HTML, deal text and redirect targets. Controls:
 
 ## Known gaps
 
-- The Claude review runs `claude -p` on Gustavo's Pro plan login from a timer. Anthropic's Consumer Terms (section 3, item 7) forbid accessing the services by automated means except via an API key or where explicitly permitted, so this is at best a gray area and the risk is on Gustavo's Claude account. Accepted by Gustavo on 2026-11-30 for this single-user app; never extend it to other users. The calls come out of the plan's usage limits, capped at `OFERTAS_REVIEW_DAILY_CAP` a day. The compliant switch is an API key in `/etc/ofertas/review.env` (see `docs/decisions.md`).
-
+- **Claude on a plan login, for several people.** The Claude review runs `claude -p` on Gustavo's Pro plan login from a timer. Anthropic's Consumer Terms (section 3, item 7) forbid accessing the services by automated means except via an API key or where explicitly permitted, and the Claude Code legal page does not allow routing other people's requests through a plan login. Gustavo decided on 2026-11-30 to keep the plan login for invited users anyway and accepted the risk on his Claude account (see `docs/decisions.md`). What limits the harm: the calls stay capped at `OFERTAS_REVIEW_DAILY_CAP` a day for the whole app; each batch holds the pairs of one owner only, so topic text written by one person cannot steer another person's pairs; and each person has at most 30 topics; and the topic names and terms are untrusted input, delimited like the deal text. The switch to an API key is `ANTHROPIC_API_KEY` in `/etc/ofertas/review.env` plus `claude auth logout`; only the env file changes.
+- **The daily review cap is shared.** The 60 calls (`OFERTAS_REVIEW_DAILY_CAP`) are for the whole app, so one person can still use them up, even with the 30-topic limit. A share per person is future work.
+- **E-mail addresses are not verified.** That covers the digest address and the e-mail used at sign-up: the digest is on by default and goes to the sign-up address, so a person could sign up with someone else's address. At most a few mails an hour (the test limit and the daily digest), from the app's own template.
+- **Claude Code's error text can reach the worker's journal.** A message such as a usage-limit notice appears in `journalctl -u ofertas-review`.
+- **ntfy.sh limits anonymous publishing per IP**, and every person's pushes leave from the same server IP, so the limit is shared. If it bites, the answer is a self-hosted ntfy server (`OFERTAS_NTFY_SERVER`).
+- **Push batch limits.** One push round sends at most 20 pushes and at most 5 to one owner, so an owner whose pushes keep failing cannot hold back the others; a person with many new matches waits a few rounds.
 - Anyone who posts in a watched channel can steer a `maybe` to `yes`, and so cause one unwanted notification. That is the worst case of a prompt injection, and it is accepted.
-- Whoever learns the ntfy topic can read the pushes and send pushes to Gustavo's phone. Accepted: the topic is long, random and only in the root-only env file.
+- Whoever learns a person's push code can read their pushes and send pushes to their phone. Accepted: the code is long and random, shown only to its owner, and can be rotated. The first account's default topic is also in the root-only env file.
 - Whoever can deploy (the CI deploy key, or a compromised dependency or action that reaches the build) can run code as `ofertas-review`, and so use the Claude login it holds. The unit is hardened and the user owns nothing else.
 - A source that changes its page layout stops producing deals until the parser is updated. The Fontes screen shows the error.
 

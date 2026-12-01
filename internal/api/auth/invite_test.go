@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"ofertas/internal/config"
-
 	"ofertas/internal/api/apitest"
 	"ofertas/internal/api/auth"
 	"ofertas/internal/api/httpx"
@@ -27,9 +25,9 @@ func newInvite(t *testing.T, app *apitest.App, ttl time.Duration) string {
 	return code
 }
 
-// noEnvCode is an app whose only way in is a code made by `ofertas invite`.
+// noEnvCode is an app with one account, whose only way to sign up another is a code made by `ofertas invite`.
 func noEnvCode(t *testing.T) *apitest.App {
-	app := apitest.NewWith(t, func(c *config.Config) { c.InviteCode = "" })
+	app := apitest.New(t)
 	app.Register("Ana", "ana@example.com")
 	return app
 }
@@ -139,18 +137,6 @@ func TestInviteCodeTypedLoosely(t *testing.T) {
 	}
 }
 
-func TestEnvInviteCodeStillWorksWithDBCodes(t *testing.T) {
-	app := apitest.New(t)
-	app.Register("Ana", "ana@example.com")
-	newInvite(t, app, time.Hour)
-	if status, _ := signUp(app, "bia@example.com", apitest.Invite); status != http.StatusCreated {
-		t.Fatalf("env code: status %d, want 201", status)
-	}
-	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes WHERE used_at IS NULL`); n != 1 {
-		t.Fatalf("the env code must not consume a DB code: %d unused, want 1", n)
-	}
-}
-
 func TestOnlyOneSignupPerInviteCodeAtOnce(t *testing.T) {
 	app := noEnvCode(t)
 	code := newInvite(t, app, time.Hour)
@@ -179,6 +165,9 @@ func TestOnlyOneSignupPerInviteCodeAtOnce(t *testing.T) {
 	}
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users`); n != 2 {
 		t.Fatalf("%d users, want 2 (Ana and one invitee)", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users WHERE is_admin = 1`); n != 1 {
+		t.Fatalf("%d administrators, want only Ana", n)
 	}
 }
 
@@ -228,5 +217,50 @@ func TestHousekeepingRemovesOldInviteCodes(t *testing.T) {
 	}
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes`); n != 3 {
 		t.Fatalf("%d rows left, want 3", n)
+	}
+}
+
+// fixedCodes returns a generator that draws its codes from the list, in order, repeating the last one.
+func fixedCodes(codes ...string) func() (string, error) {
+	return func() (string, error) {
+		c := codes[0]
+		if len(codes) > 1 {
+			codes = codes[1:]
+		}
+		return c, nil
+	}
+}
+
+func TestCreateInviteDrawsAgainWhenTheCodeIsTaken(t *testing.T) {
+	t.Parallel()
+	app := apitest.New(t)
+	gen := fixedCodes("AAAA-BBBB-CCCC", "AAAA-BBBB-CCCC", "DDDD-EEEE-FFFF")
+	ctx := context.Background()
+	first, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen)
+	if err != nil || first != "AAAA-BBBB-CCCC" {
+		t.Fatalf("first invite: %q, %v", first, err)
+	}
+	second, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen)
+	if err != nil || second != "DDDD-EEEE-FFFF" {
+		t.Fatalf("second invite after a collision: %q, %v; want a new code", second, err)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes`); n != 2 {
+		t.Fatalf("%d invites stored, want 2", n)
+	}
+}
+
+func TestCreateInviteGivesUpAfterThreeCollisions(t *testing.T) {
+	t.Parallel()
+	app := apitest.New(t)
+	gen := fixedCodes("AAAA-BBBB-CCCC")
+	ctx := context.Background()
+	if _, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen); err == nil {
+		t.Fatal("a generator that always collides should end in an error, not loop forever")
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes`); n != 1 {
+		t.Fatalf("%d invites stored, want 1", n)
 	}
 }

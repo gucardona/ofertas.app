@@ -39,7 +39,7 @@ func TestRegisterValidation(t *testing.T) {
 		}
 	}
 	app.Register("Ana", "ana@example.com")
-	c.Do("POST", "/api/auth/register", map[string]string{"name": "Outra", "email": "ana@example.com", "password": "senha-segura", "inviteCode": apitest.Invite}, 409, nil)
+	c.Do("POST", "/api/auth/register", map[string]string{"name": "Outra", "email": "ana@example.com", "password": "senha-segura", "inviteCode": app.NewInvite()}, 409, nil)
 }
 
 func TestLoginWrongPassword(t *testing.T) {
@@ -98,7 +98,7 @@ func TestRegisterRejectsPasswordsOver72Bytes(t *testing.T) {
 		Error httpx.APIError `json:"error"`
 	}
 	app.Anon().Do("POST", "/api/auth/register", map[string]string{"name": "Ana", "email": "ana@example.com",
-		"password": strings.Repeat("a", 73), "inviteCode": apitest.Invite}, 400, &res)
+		"password": strings.Repeat("a", 73)}, 400, &res)
 	if res.Error.Fields["password"] == "" {
 		t.Fatalf("no password error: %+v", res.Error)
 	}

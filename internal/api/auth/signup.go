@@ -2,8 +2,9 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -24,8 +25,7 @@ const (
 )
 
 // modeFor decides who may sign up: anyone while the database has no users (so the first account can be
-// created), afterwards only people holding an invite code, if one can be used (OFERTAS_INVITE_CODE or a valid
-// single-use code).
+// created), afterwards only people holding a valid single-use invite code.
 func modeFor(userCount int, codeAvailable bool) registrationMode {
 	switch {
 	case userCount == 0:
@@ -49,34 +49,32 @@ func (s *Handler) currentMode(ctx context.Context, q httpx.Querier) (registratio
 		s.Now().UTC().Format(httpx.TSLayout)).Scan(&users, &dbCode); err != nil {
 		return "", err
 	}
-	return modeFor(users, s.Cfg.InviteCode != "" || dbCode), nil
+	return modeFor(users, dbCode), nil
 }
 
-// checkRegistration applies the sign-up policy. q is the transaction when called from inside one,
-// so two simultaneous "first" sign-ups cannot both succeed. dbCode reports that the code is a valid
-// single-use one, which the caller must consume (useInvite) in the transaction that creates the user.
-func (s *Handler) checkRegistration(ctx context.Context, q httpx.Querier, code string) (dbCode bool, err error) {
+// checkRegistration applies the sign-up policy and returns the mode the sign-up goes through: modeOpen for the
+// first account, which the caller makes the administrator, or modeCode for an invited one, whose code the caller must
+// consume (useInvite) in the transaction that creates the user. q is the transaction when called from inside one,
+// so two simultaneous "first" sign-ups cannot both succeed.
+func (s *Handler) checkRegistration(ctx context.Context, q httpx.Querier, code string) (registrationMode, error) {
 	mode, err := s.currentMode(ctx, q)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	switch mode {
 	case modeOpen:
-		return false, nil
+		return modeOpen, nil
 	case modeCode:
-		if s.Cfg.InviteCode != "" && subtle.ConstantTimeCompare([]byte(code), []byte(s.Cfg.InviteCode)) == 1 {
-			return false, nil
-		}
 		var ok bool
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM invite_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?)`,
 			inviteHash(code), s.Now().UTC().Format(httpx.TSLayout)).Scan(&ok); err != nil {
-			return false, err
+			return "", err
 		}
 		if ok {
-			return true, nil
+			return modeCode, nil
 		}
 	}
-	return false, errSignupClosed
+	return "", errSignupClosed
 }
 
 // useInvite marks a single-use code as used by userID; the conditional update lets only one sign-up have it.
@@ -95,6 +93,15 @@ func (s *Handler) useInvite(ctx context.Context, tx *sql.Tx, code string, userID
 		return errSignupClosed
 	}
 	return nil
+}
+
+// NewPushTopic returns a new ntfy topic for an account: 32 random bytes in URL-safe base64, which act as a secret.
+func NewPushTopic() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // registrationInfo tells the sign-in screen what to show. It is public and reveals only the mode.
@@ -147,23 +154,28 @@ func (s *Handler) register(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	pushTopic, err := NewPushTopic()
+	if err != nil {
+		return err
+	}
 
 	var userID int64
 	err = s.InTx(r.Context(), func(tx *sql.Tx) error {
-		dbCode, err := s.checkRegistration(r.Context(), tx, in.InviteCode)
+		mode, err := s.checkRegistration(r.Context(), tx, in.InviteCode)
 		if err != nil {
 			return err
 		}
+		// the first account ever is the administrator; this is the only place is_admin is written
 		err = tx.QueryRowContext(r.Context(),
-			`INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id`,
-			in.Name, in.Email, string(hash)).Scan(&userID)
+			`INSERT INTO users (name, email, password_hash, is_admin, push_topic) VALUES (?, ?, ?, ?, ?) RETURNING id`,
+			in.Name, in.Email, string(hash), mode == modeOpen, pushTopic).Scan(&userID)
 		if err != nil {
 			if httpx.IsUnique(err) {
 				return httpx.ErrConflict("E-mail já cadastrado")
 			}
 			return err
 		}
-		if dbCode {
+		if mode == modeCode {
 			return s.useInvite(r.Context(), tx, in.InviteCode, userID)
 		}
 		return nil

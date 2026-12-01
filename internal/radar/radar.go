@@ -35,14 +35,14 @@ type Resolver interface {
 
 // Pusher publishes a push notification. notify.Ntfy implements it.
 type Pusher interface {
-	// Send publishes p.
-	Send(ctx context.Context, p notify.Push) error
+	// Send publishes p to the ntfy topic. The topic is a secret: implementations never log it.
+	Send(ctx context.Context, topic string, p notify.Push) error
 }
 
 // Mailer sends the digest e-mail. notify.Mailer implements it.
 type Mailer interface {
-	// Send delivers one message with an HTML and a plain-text body.
-	Send(subject, htmlBody, textBody string) error
+	// Send delivers one message with an HTML and a plain-text body to the single address to.
+	Send(to, subject, htmlBody, textBody string) error
 }
 
 // SourceRow is a row of the sources table, as much of it as is needed to build a source.
@@ -61,9 +61,9 @@ type Radar struct {
 	// NewSource builds the source of a table row; nil means DefaultSource. It may return nil to skip a row.
 	NewSource func(SourceRow) source.Source
 	Resolver  Resolver
-	// Ntfy receives the pushes for urgent topics; nil turns pushes off.
+	// Ntfy receives the pushes for urgent topics, each to its owner's push topic; nil turns pushes off.
 	Ntfy Pusher
-	// Mailer receives the digest; nil turns the digest off.
+	// Mailer receives the digests, each to its owner's address; nil turns the digest off.
 	Mailer Mailer
 	Cfg    config.Config
 	// Now returns the current time; nil means time.Now.

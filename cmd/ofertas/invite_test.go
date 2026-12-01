@@ -75,6 +75,23 @@ func TestInviteCommandPrintsOneCodeAndStoresItsHash(t *testing.T) {
 	assertNoPlainCode(t, d, m[1])
 }
 
+func TestInviteCommandWorksWithTheOldFixedCodeSet(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "g.db")
+	env := func(k string) string {
+		if k == "OFERTAS_INVITE_CODE" {
+			return "open-sesame-42"
+		}
+		return inviteEnv(path)(k)
+	}
+	var out bytes.Buffer
+	if err := runInvite(nil, env, &out, time.Now()); err != nil {
+		t.Fatalf("OFERTAS_INVITE_CODE must not stop the command: %v", err)
+	}
+	if strings.Contains(out.String(), "open-sesame-42") || !strings.HasPrefix(out.String(), "Código: ") {
+		t.Fatalf("output %q", out.String())
+	}
+}
+
 // assertNoPlainCode fails if the database holds the code itself, not only its hash.
 func assertNoPlainCode(t *testing.T, d *sql.DB, code string) {
 	t.Helper()

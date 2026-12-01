@@ -8,6 +8,8 @@ export interface User {
 
 export interface Me {
   user: User;
+  /** Only the first account ever is an administrator. */
+  is_admin: boolean;
 }
 
 /** A deal that matched a topic. Price 0 means unknown. */
@@ -65,9 +67,14 @@ export interface Source {
 export interface Settings {
   digest_enabled: boolean;
   digest_hour: number;
+  /** Where the digest goes; empty means the account e-mail. */
+  digest_to: string;
+  account_email: string;
+  /** The caller's own ntfy code (a secret); null when they have none. */
+  push_topic: string | null;
+  ntfy_server: string;
   review_calls_today: number;
   review_daily_cap: number;
-  ntfy_configured: boolean;
   digest_configured: boolean;
 }
 

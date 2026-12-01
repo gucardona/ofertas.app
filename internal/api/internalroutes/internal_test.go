@@ -62,7 +62,8 @@ func at(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
 // seed adds an urgent topic with terms and n deals, each with a "maybe" match created one minute after the
 // previous one.
 func seed(app *apitest.App, n int) {
-	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent) VALUES (1, 'TV LG C6', 600000, 1)`)
+	app.Exec(`INSERT INTO users (id, name, email, password_hash, push_topic) VALUES (9001, 'Dono', 'dono@example.com', 'x', 'topic-dono')`)
+	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent, user_id) VALUES (1, 'TV LG C6', 600000, 1, 9001)`)
 	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES
 		(1, 'all', 'oled'), (1, 'all', 'c6'), (1, 'any', '55'), (1, 'any', '65'), (1, 'none', 'nanocell')`)
 	for i := 1; i <= n; i++ {
@@ -198,6 +199,60 @@ func TestPendingLimitsToFiftyAndOnlyMaybe(t *testing.T) {
 	}
 }
 
+func TestPendingServesOneOwnerPerPass(t *testing.T) {
+	app := newApp(t, nil)
+	seed(app, 60) // owner 9001, topic 1: a broad topic with 60 pairs, created 60 to 1 minutes ago
+	app.Exec(`INSERT INTO users (id, name, email, password_hash) VALUES (9002, 'Outra', 'outra@example.com', 'x')`)
+	app.Exec(`INSERT INTO topics (id, name, user_id) VALUES (2, 'Geladeira', 9002)`)
+	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES (2, 'all', 'geladeira')`)
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at) VALUES
+		(1, 2, 'maybe', 'rules', ?), (2, 2, 'maybe', 'rules', ?)`, at(30*time.Minute), at(30*time.Minute))
+
+	topics := func(out pendingBody) map[int64]int {
+		n := map[int64]int{}
+		for _, p := range out.Pairs {
+			n[p.TopicID]++
+		}
+		return n
+	}
+	tests := []struct {
+		pass string
+		want map[int64]int
+	}{
+		{"first: the owner of the oldest pair, up to 50", map[int64]int{1: 50}},
+		{"second: the other owner, whose pairs now wait longest", map[int64]int{2: 2}},
+		{"third: the rest of the broad topic", map[int64]int{1: 10}},
+		{"fourth: nothing left", map[int64]int{}},
+	}
+	for _, tt := range tests {
+		var out pendingBody
+		app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+		if got := topics(out); !reflect.DeepEqual(got, tt.want) {
+			t.Fatalf("%s: pairs per topic = %v, want %v", tt.pass, got, tt.want)
+		}
+	}
+}
+
+func TestPendingSkipsTopicsWithoutAnOwner(t *testing.T) {
+	app := newApp(t, nil)
+	app.Exec(`INSERT INTO topics (id, name) VALUES (1, 'Sem dono')`)
+	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`)
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, first_seen_at) VALUES (1, 'k', 'TV', 'Amazon', 'https://a.example/x', ?)`, at(time.Hour))
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at) VALUES (1, 1, 'maybe', 'rules', ?)`, at(time.Hour))
+
+	var out pendingBody
+	app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+	if len(out.Pairs) != 0 || out.CallsToday != 0 {
+		t.Fatalf("a topic nobody owns was sent to the reviewer: %+v", out)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE review_issued_at IS NOT NULL`); n != 0 {
+		t.Fatalf("%d matches marked as issued, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM review_calls`); n != 0 {
+		t.Fatalf("review_calls changed")
+	}
+}
+
 func TestPendingStopsAtTheDailyCap(t *testing.T) {
 	app := newApp(t, func(c *config.Config) { c.ReviewDailyCap = 2 })
 	seed(app, 2)
@@ -263,6 +318,9 @@ func TestVerdictYesPushesForAnUrgentTopic(t *testing.T) {
 	pushes := app.Pushes().All()
 	if len(pushes) != 1 || pushes[0].Title != "TV LG OLED 1 · R$ 5.000,00" {
 		t.Fatalf("pushes = %+v", pushes)
+	}
+	if got := app.Pushes().Topics(); len(got) != 1 || got[0] != "topic-dono" {
+		t.Errorf("push topics = %q, want the owner's", got)
 	}
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 1 AND notified_at IS NOT NULL`); n != 1 {
 		t.Error("the pushed match was not marked notified")

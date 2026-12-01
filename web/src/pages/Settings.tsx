@@ -6,24 +6,31 @@ import { useSettings } from "../api/queries";
 import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
 import { PasswordSheet } from "../features/account/PasswordSheet";
-import { errorMessage, useAction } from "../hooks/useAction";
+import { DigestSettings } from "../features/settings/DigestSettings";
+import { PushSetup } from "../features/settings/PushSetup";
+import { TestSends } from "../features/settings/TestSends";
+import { useAction } from "../hooks/useAction";
 import { setTheme, storedTheme, type Theme } from "../lib/theme";
 import { ListGroup, ListRow } from "../ui/ListGroup";
 import { Segmented } from "../ui/Segmented";
-import { Switch } from "../ui/Switch";
-import { useToast } from "../ui/Toast";
 
-/** Ajustes: the account (name, e-mail, password), the alerts (test push, digest, Claude use), the theme and sign out. */
+/** Ajustes: two groups, Conta (name, e-mail, password, theme, sign out) and Notificações (phone push, digest, test sends, app use). */
 export function Settings() {
   return (
     <>
       <PageBar />
       <h1 className="page-title">Ajustes</h1>
       <div className="screen">
-        <Profile />
-        <Alerts />
-        <Appearance />
-        <SignOut />
+        <section className="sec" aria-labelledby="sec-account">
+          <h2 id="sec-account">Conta</h2>
+          <Profile />
+          <Appearance />
+          <SignOut />
+        </section>
+        <section className="sec" aria-labelledby="sec-notify">
+          <h2 id="sec-notify">Notificações</h2>
+          <Notifications />
+        </section>
       </div>
     </>
   );
@@ -51,80 +58,18 @@ function Profile() {
   );
 }
 
-function Alerts() {
+function Notifications() {
   const settings = useSettings();
-  const { run } = useAction();
-  const toast = useToast();
-  const [hour, setHour] = useState<string | null>(null);
-  const [problem, setProblem] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendingDigest, setSendingDigest] = useState(false);
   const s = settings.data;
   if (!s) return null;
-
-  /** One push at a time: the row is disabled while it is out, and a failure offers to try again from the toast. */
-  async function sendTest() {
-    if (sending) return;
-    setSending(true);
-    try {
-      await api.post("/settings/ntfy-test");
-      toast("Notificação de teste enviada");
-    } catch (e) {
-      toast(errorMessage(e), { action: { label: "Tentar de novo", run: () => void sendTest() } });
-    } finally {
-      setSending(false);
-    }
-  }
-
-  /** The same for the test digest: it goes to the e-mail address of the digest, and the toast says to look there. */
-  async function sendDigestTest() {
-    if (sendingDigest) return;
-    setSendingDigest(true);
-    try {
-      await api.post("/settings/digest-test");
-      toast("Resumo de teste enviado. Veja seu e-mail.");
-    } catch (e) {
-      toast(errorMessage(e), { action: { label: "Tentar de novo", run: () => void sendDigestTest() } });
-    } finally {
-      setSendingDigest(false);
-    }
-  }
-
-  function saveHour() {
-    if (hour === null) return;
-    const n = Number(hour);
-    setHour(null);
-    if (hour.trim() === "" || !Number.isInteger(n) || n < 0 || n > 23) return setProblem("Escolha uma hora entre 0 e 23.");
-    setProblem("");
-    if (n !== s?.digest_hour) void run(() => api.put("/settings", { digest_hour: n }), "Horário salvo");
-  }
-
   return (
     <>
+      <PushSetup s={s} />
+      <DigestSettings s={s} />
+      <TestSends s={s} />
       <ListGroup>
-        <ListRow label="Enviar notificação de teste" value={sending ? "Enviando…" : undefined} onClick={() => void sendTest()} disabled={sending} chevron={!sending} />
-        <ListRow
-          label="Resumo diário por e-mail"
-          value={s.digest_configured ? undefined : "E-mail não configurado no servidor"}
-          trailing={<Switch label="Resumo diário por e-mail" checked={s.digest_enabled} disabled={!s.digest_configured} onChange={(v) => void run(() => api.put("/settings", { digest_enabled: v }))} />}
-        />
-        <div className="list-row">
-          <label htmlFor="digest-hour" className="lr-label">Hora do resumo</label>
-          <input
-            id="digest-hour" className="desc-input hour-input" type="text" inputMode="numeric" maxLength={2} autoComplete="off"
-            disabled={!s.digest_configured} aria-invalid={problem ? true : undefined} aria-describedby={problem ? "digest-hour-error" : undefined}
-            value={hour ?? s.digest_hour} onChange={(e) => setHour(e.target.value)} onBlur={saveHour}
-          />
-          <span className="muted" aria-hidden="true">h</span>
-        </div>
-        <ListRow
-          label="Enviar resumo de teste"
-          value={sendingDigest ? "Enviando…" : undefined}
-          onClick={() => void sendDigestTest()} disabled={sendingDigest || !s.digest_configured} chevron={!sendingDigest && s.digest_configured}
-        />
-        <div className="list-row"><span className="lr-label">Claude hoje: {s.review_calls_today} de {s.review_daily_cap} consultas</span></div>
+        <div className="list-row"><span className="lr-label">Consultas do app hoje: {s.review_calls_today} de {s.review_daily_cap}</span></div>
       </ListGroup>
-      {problem && <p className="error" id="digest-hour-error" role="alert">{problem}</p>}
     </>
   );
 }

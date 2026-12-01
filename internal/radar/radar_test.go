@@ -468,10 +468,10 @@ type gatedPusher struct {
 }
 
 // Send announces the call, waits for the release and then records p.
-func (g *gatedPusher) Send(ctx context.Context, p notify.Push) error {
+func (g *gatedPusher) Send(ctx context.Context, topic string, p notify.Push) error {
 	g.entered <- struct{}{}
 	<-g.release
-	return g.fakePusher.Send(ctx, p)
+	return g.fakePusher.Send(ctx, topic, p)
 }
 
 // TestNotifyPendingConcurrentCallsPushOnce checks that a second call made while the first is still sending does
@@ -621,4 +621,97 @@ func TestOnChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// TestNotifyPendingPerOwner checks that each push goes to its owner's topic, that a failed push stops only that
+// owner's rows, and that an owner with no push topic (or no owner) gets no push and keeps the match unnotified.
+func TestNotifyPendingPerOwner(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "topic-bia")
+	cid := e.addUser(t, "Cid", "cid@example.com", "")
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000), post("2", "TV LG OLED C6 65", 800000))
+	e.Ntfy = nil // collect the matches first, push by hand below
+	e.addTopic(t, "TV da Ana", true, false, 0, "oled")
+	e.addTopicFor(t, bia, "TV da Bia", true, false, 0, "oled")
+	e.addTopicFor(t, cid, "TV do Cid", true, false, 0, "oled")
+	e.addTopicFor(t, 0, "TV sem dono", true, false, 0, "oled")
+	e.run(t)
+	e.Ntfy = e.push
+	e.push.failTopics = map[string]bool{"topic-ana": true}
+
+	err := e.NotifyPending(context.Background())
+	if err == nil {
+		t.Fatal("NotifyPending error = nil, want the failed push of the first owner")
+	}
+	if got := e.push.topics; len(got) != 2 || got[0] != "topic-bia" || got[1] != "topic-bia" {
+		t.Errorf("push topics = %q, want both of Bia's pushes and none to Ana (failed) or Cid and the orphan topic", got)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		WHERE t.name = 'TV da Ana' AND m.notified_at IS NOT NULL`); n != 0 {
+		t.Errorf("Ana's notified matches = %d, want 0 after the failed push", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		WHERE t.name = 'TV da Bia' AND m.notified_at IS NOT NULL`); n != 2 {
+		t.Errorf("Bia's notified matches = %d, want 2", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id
+		WHERE t.name IN ('TV do Cid', 'TV sem dono') AND m.notified_at IS NOT NULL`); n != 0 {
+		t.Errorf("matches without a push topic marked notified = %d, want 0 (they wait for the digest)", n)
+	}
+
+	e.push.failTopics = nil
+	if err := e.NotifyPending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.push.topics); n != 4 {
+		t.Errorf("pushes after the retry = %d, want 4 (Ana's two joined Bia's two)", n)
+	}
+}
+
+// TestNotifyPendingFailedOwnerDoesNotBlockWithinTheBatch checks the order of rows: the owner whose push fails comes
+// first, and the other owner's push still goes out in the same call.
+func TestNotifyPendingFailedOwnerDoesNotBlockWithinTheBatch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "topic-bia")
+	e.addSource(t, "vrlofertas", post("1", "TV LG OLED C6", 700000))
+	e.Ntfy = nil
+	e.addTopic(t, "TV da Ana", true, false, 0, "oled")
+	e.addTopicFor(t, bia, "TV da Bia", true, false, 0, "oled")
+	e.run(t)
+	e.Ntfy = e.push
+	e.push.failTopics = map[string]bool{"topic-ana": true}
+	_ = e.NotifyPending(context.Background())
+	if got := e.push.topics; len(got) != 1 || got[0] != "topic-bia" {
+		t.Errorf("push topics = %q, want only Bia's", got)
+	}
+}
+
+// TestNotifyPendingFailingOwnerCannotFillTheBatch checks the batch is shared out per owner: an owner with 30
+// older rows whose pushes keep failing does not fill the batch, and the other owner's push still goes out.
+func TestNotifyPendingFailingOwnerCannotFillTheBatch(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "topic-bia")
+	ana := e.addTopic(t, "TV da Ana", true, false, 0, "oled")
+	biaTopic := e.addTopicFor(t, bia, "TV da Bia", true, false, 0, "oled")
+	for i := 1; i <= 31; i++ {
+		seen := _now.Add(-2*time.Hour + time.Duration(i)*time.Minute).Format(timeLayout)
+		exec(t, e.db, `INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (?, ?, 'TV LG OLED', 'https://a.example/x', ?)`,
+			i, fmt.Sprint("k", i), seen)
+		topic := ana
+		if i == 31 { // the newest deal is Bia's
+			topic = biaTopic
+		}
+		exec(t, e.db, `INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (?, ?, 'yes', 'rules')`, i, topic)
+	}
+	e.push.failTopics = map[string]bool{"topic-ana": true}
+
+	if err := e.NotifyPending(context.Background()); err == nil {
+		t.Fatal("NotifyPending error = nil, want Ana's failed push")
+	}
+	if got := e.push.topics; len(got) != 1 || got[0] != "topic-bia" {
+		t.Errorf("push topics = %q, want Bia's push although Ana has 30 older failing rows", got)
+	}
 }

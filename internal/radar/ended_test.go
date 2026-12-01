@@ -92,7 +92,7 @@ func TestEndedDealsAreNotPushedOrMailed(t *testing.T) {
 	if n := len(e.push.pushes); n != 2 {
 		t.Errorf("pushes = %d, want 2 (deals 4 and 6; deal 1 ended)", n)
 	}
-	data, _, err := e.digestData(context.Background(), _now)
+	data, _, err := e.digestData(context.Background(), e.userID, _now)
 	if err != nil {
 		t.Fatal(err)
 	}

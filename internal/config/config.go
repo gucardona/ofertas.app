@@ -12,8 +12,6 @@ import (
 )
 
 const (
-	// minInviteCodeLen is the shortest invite code OFERTAS_INVITE_CODE may hold.
-	minInviteCodeLen = 8
 	// minSecretLen is the shortest OFERTAS_INTERNAL_TOKEN and OFERTAS_NTFY_TOPIC accepted: both act as passwords.
 	minSecretLen = 32
 	// minPollInterval is the shortest OFERTAS_POLL_INTERVAL accepted.
@@ -32,8 +30,6 @@ type Config struct {
 	Location     *time.Location
 	CookieSecure bool
 	Dev          bool
-	// InviteCode, when set, is required to sign up once the database has users.
-	InviteCode string
 	// InternalAddr is where the internal listener (used by `ofertas review`) binds.
 	InternalAddr string
 	// InternalToken is the bearer token of the internal listener; empty disables the listener.
@@ -42,20 +38,26 @@ type Config struct {
 	PollInterval time.Duration
 	// ReviewDailyCap is the most Claude review calls made in one local day.
 	ReviewDailyCap int
-	// NtfyServer is the ntfy server that receives the pushes.
+	// NtfyServer is the ntfy server that receives the pushes; https://ntfy.sh unless OFERTAS_NTFY_SERVER is set.
 	NtfyServer string
-	// NtfyTopic is the ntfy topic, which acts as a password; empty disables pushes.
+	// NtfyTopic is the push code (a ntfy topic, which acts as a password) copied once into the first account; empty
+	// copies nothing. Every other account gets its own random code at sign-up.
 	NtfyTopic string
 	// Collect reports whether the background jobs (fetching the sources and the digest) run.
 	Collect bool
 	// PublicURL is the app's public origin without a trailing slash, used for links in pushes and the digest.
 	// Empty omits the links.
 	PublicURL string
-	// SMTPAddr, SMTPUser, SMTPPassword and DigestTo configure the daily digest; all empty disables it.
+	// SMTPAddr, SMTPUser and SMTPPassword configure the sender of the daily digest; all empty disables it.
 	SMTPAddr     string
 	SMTPUser     string
 	SMTPPassword string
-	DigestTo     string
+	// DigestTo is the default recipient copied once into the first account (OFERTAS_DIGEST_TO); optional, and only
+	// valid together with the SMTP settings.
+	DigestTo string
+	// InviteCodeIgnored reports that OFERTAS_INVITE_CODE is set. The variable has no effect: invites are single-use
+	// codes made with `ofertas invite`. The value is never kept.
+	InviteCodeIgnored bool
 	// DigestFrom is the digest's sender, from OFERTAS_DIGEST_FROM; the SMTP user when that is not set. A sending
 	// service whose SMTP user is not an address (Resend's is "resend") needs it.
 	DigestFrom string
@@ -93,10 +95,8 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Dev, err = parseBool("OFERTAS_DEV", getenv, false); err != nil {
 		return Config{}, err
 	}
-	c.InviteCode = strings.TrimSpace(getenv("OFERTAS_INVITE_CODE"))
-	if c.InviteCode != "" && len(c.InviteCode) < minInviteCodeLen {
-		return Config{}, fmt.Errorf("invalid OFERTAS_INVITE_CODE: use at least %d characters", minInviteCodeLen)
-	}
+	// a fixed invite code is gone; the value is never read into the config, only its presence is flagged
+	c.InviteCodeIgnored = strings.TrimSpace(getenv("OFERTAS_INVITE_CODE")) != ""
 	if err := checkLoopback(c.InternalAddr); err != nil {
 		return Config{}, err
 	}
@@ -119,6 +119,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.PublicURL, err = parsePublicURL(getenv("OFERTAS_PUBLIC_URL")); err != nil {
+		return Config{}, err
+	}
+	if c.DigestTo, err = parseDigestTo(c.DigestTo); err != nil {
 		return Config{}, err
 	}
 	if err := checkDigest(c); err != nil {
@@ -170,7 +173,7 @@ func parseDigestFrom(raw string, c Config) (string, error) {
 		return c.SMTPUser, nil
 	}
 	if !c.DigestEnabled() {
-		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: set the OFERTAS_SMTP_* and OFERTAS_DIGEST_TO settings too")
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: set the OFERTAS_SMTP_* settings too")
 	}
 	if _, err := mail.ParseAddress(raw); err != nil || strings.ContainsAny(raw, "\r\n") {
 		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: %q is not an e-mail address", raw)
@@ -178,22 +181,46 @@ func parseDigestFrom(raw string, c Config) (string, error) {
 	return raw, nil
 }
 
-// checkDigest requires the four digest settings to be all set or all empty.
+// maxDigestTo is the longest e-mail address, in characters, that RFC 5321 allows.
+const maxDigestTo = 254
+
+// parseDigestTo validates OFERTAS_DIGEST_TO: empty, or one e-mail address on one line. It returns the bare address,
+// without a display name. The error never repeats the value.
+func parseDigestTo(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_TO: it is not an e-mail address")
+	}
+	addr, err := mail.ParseAddress(raw)
+	if err != nil || len(addr.Address) > maxDigestTo {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_TO: it is not an e-mail address of at most %d characters", maxDigestTo)
+	}
+	return addr.Address, nil
+}
+
+// checkDigest requires the three SMTP settings to be all set or all empty, and OFERTAS_DIGEST_TO only with them.
 func checkDigest(c Config) error {
 	set := 0
-	for _, v := range []string{c.SMTPAddr, c.SMTPUser, c.SMTPPassword, c.DigestTo} {
+	for _, v := range []string{c.SMTPAddr, c.SMTPUser, c.SMTPPassword} {
 		if v != "" {
 			set++
 		}
 	}
-	if set != 0 && set != 4 {
-		return fmt.Errorf("invalid digest settings: OFERTAS_SMTP_ADDR, OFERTAS_SMTP_USER, OFERTAS_SMTP_PASSWORD and OFERTAS_DIGEST_TO must be all set or all empty")
+	if set != 0 && set != 3 {
+		return fmt.Errorf("invalid digest settings: OFERTAS_SMTP_ADDR, OFERTAS_SMTP_USER and OFERTAS_SMTP_PASSWORD must be all set or all empty")
+	}
+	if set == 0 && c.DigestTo != "" {
+		return fmt.Errorf("invalid OFERTAS_DIGEST_TO: it needs OFERTAS_SMTP_ADDR, OFERTAS_SMTP_USER and OFERTAS_SMTP_PASSWORD")
 	}
 	return nil
 }
 
-// DigestEnabled reports whether the e-mail digest is configured.
-func (c Config) DigestEnabled() bool { return c.SMTPAddr != "" }
+// DigestEnabled reports whether the e-mail digest can be sent: the three SMTP settings are set.
+func (c Config) DigestEnabled() bool {
+	return c.SMTPAddr != "" && c.SMTPUser != "" && c.SMTPPassword != ""
+}
 
 // or returns v, or def when v is empty.
 func or(v, def string) string {

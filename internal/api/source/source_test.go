@@ -188,3 +188,40 @@ func TestNeedsLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTheAdministratorChangesSources(t *testing.T) {
+	app, ana := newApp(t)
+	app.AddChannel("achadinhos_br")
+	bia := app.SecondUser()
+	const msg = "Só o administrador gerencia as fontes por enquanto."
+
+	var before listBody
+	bia.Do("GET", "/api/sources", nil, 200, &before) // reading stays open to everyone
+	if len(before.Sources) != 5 {
+		t.Fatalf("%d sources, want the 5 seeded", len(before.Sources))
+	}
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/api/sources", map[string]string{"handle": "achadinhos_br"}},
+		{"PUT", "/api/sources/1", map[string]bool{"enabled": false}},
+		{"DELETE", "/api/sources/1", nil},
+	} {
+		var out errorBody
+		if got := bia.DoRaw(r.method, r.path, r.body, &out); got != 403 {
+			t.Errorf("%s %s by a non-administrator: status %d, want 403", r.method, r.path, got)
+		}
+		if out.Error.Message != msg {
+			t.Errorf("%s %s: message %q", r.method, r.path, out.Error.Message)
+		}
+	}
+	var after listBody
+	ana.Do("GET", "/api/sources", nil, 200, &after)
+	if len(after.Sources) != 5 || !after.Sources[0].Enabled {
+		t.Fatalf("a refused change touched the sources: %+v", after.Sources)
+	}
+	ana.Do("PUT", "/api/sources/1", map[string]bool{"enabled": false}, 200, nil)
+	ana.Do("POST", "/api/sources", map[string]string{"handle": "achadinhos_br"}, 201, nil)
+	ana.Do("DELETE", "/api/sources/1", nil, 204, nil)
+}

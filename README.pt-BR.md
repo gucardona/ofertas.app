@@ -2,7 +2,7 @@
 
 # ofertas.app
 
-Um radar de ofertas pessoal. Ele lê fontes públicas de promoções, compara cada oferta com os seus tópicos e avisa só do que combina: um push na hora para os tópicos urgentes, um resumo diário por e-mail e o app web. Um único binário Go serve a API e o app web, e os dados ficam num arquivo SQLite.
+Um radar de ofertas para poucas pessoas convidadas. Ele lê fontes públicas de promoções, compara cada oferta com os seus tópicos e avisa só do que combina: um push na hora para os tópicos urgentes, um resumo diário por e-mail e o app web. Um único binário Go serve a API e o app web, e os dados ficam num arquivo SQLite.
 
 A primeira versão está sendo construída a partir do [design da v1](docs/superpowers/specs/2026-11-30-ofertas-design.md) e do seu [plano](docs/superpowers/plans/2026-11-30-ofertas-v1.md). O que existe hoje é o esqueleto: cadastro e login, as três telas (Ofertas, Tópicos, Fontes) ainda vazias e o schema do banco com as cinco fontes iniciais.
 
@@ -14,6 +14,14 @@ A primeira versão está sendo construída a partir do [design da v1](docs/super
 - Perguntar ao Claude sobre as combinações incertas, pelo seu próprio login do Claude Code, sem chave de API no app
 - Enviar por ntfy as combinações dos tópicos urgentes e o resto num resumo diário por e-mail
 - Atualização em tempo real entre abas e aparelhos, sem recarregar (SSE em `/api/events`)
+
+## Várias pessoas
+
+As contas são só por convite. A primeira conta é a administradora. Toda outra conta é criada com um código de convite de uso único, que o mantenedor gera no servidor (`sudo ofertas-invite`); não existe código fixo, e nada no app cria convite.
+
+Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocultar, confirmar, descartar), o código de notificação (o tópico ntfy da própria pessoa, mostrado em Ajustes e substituível lá) e o resumo (endereço, hora, ligado ou desligado). Ninguém vê os dados de outra pessoa: pedir o id de outra pessoa dá 404.
+
+Compartilhado por todos: as fontes e a leitura delas, as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Fontes por pessoa está planejado e ainda não existe, então por enquanto toda conta lê as mesmas fontes, e só a administradora muda as fontes. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
 
 ## Stack
 
@@ -59,7 +67,6 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_TZ` | `America/Sao_Paulo` | fuso que decide "hoje" e a hora do resumo |
 | `OFERTAS_COOKIE_SECURE` | `true` | `false` só para desenvolvimento local em http |
 | `OFERTAS_DEV` | `false` | permite CORS de `localhost:5173` |
-| `OFERTAS_INVITE_CODE` | vazio | um código fixo de cadastro aceito depois da primeira conta (no mínimo 8 caracteres). Opcional: o jeito normal são códigos de uso único de `ofertas invite [duração]` (no servidor, `sudo ofertas-invite`, depois de instalar o script como root: veja `docs/ops/vdi-setup.md`). Sem nenhum dos dois, o cadastro fecha depois do primeiro usuário |
 | `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | onde o listener interno escuta. Ele atende o `ofertas review` e nunca passa pelo proxy. O host deve ser `127.0.0.1`, `::1` ou `localhost` |
 | `OFERTAS_INTERNAL_TOKEN` | vazio | token bearer do listener interno, no mínimo 32 caracteres. Vazio desliga o listener |
 | `OFERTAS_POLL_INTERVAL` | `5m` | de quanto em quanto tempo as fontes são lidas (uma duração do Go, no mínimo `1m`) |
@@ -67,11 +74,12 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_COLLECT` | `true` | `false` desliga as tarefas de fundo (sem ler fontes, sem notificações, sem resumo). Usado nos testes de ponta a ponta |
 | `OFERTAS_PUBLIC_URL` | vazio | o endereço público do app, como `https://ofertas.example`. Vai no botão "Abrir no app" das notificações e no rodapé do resumo. Vazio deixa esses links de fora |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | servidor ntfy que recebe os pushes. Precisa ser uma URL `https` |
-| `OFERTAS_NTFY_TOPIC` | vazio | tópico do ntfy, no mínimo 32 caracteres, aleatório: funciona como senha. Vazio desliga os pushes |
-| `OFERTAS_SMTP_ADDR` | vazio | servidor SMTP do resumo, `host:porta`, com STARTTLS |
+| `OFERTAS_NTFY_TOPIC` | vazio | opcional, para atualização: o código de notificação dado à primeira conta, uma vez, na partida, só quando essa conta já existe. Numa instalação nova o cadastro dá à primeira conta um código aleatório, então a variável não muda nada. No mínimo 32 caracteres, aleatório: funciona como senha. Toda outra conta recebe um código aleatório próprio no cadastro, e cada pessoa pode trocar o seu em Ajustes. Os pushes não pedem outra variável além de `OFERTAS_NTFY_SERVER`, que tem um padrão; uma conta sem código não recebe nenhum |
+| `OFERTAS_SMTP_ADDR` | vazio | servidor SMTP do resumo, `host:porta`, com STARTTLS. As três variáveis `OFERTAS_SMTP_*` ficam todas preenchidas ou todas vazias. O resumo fica ligado quando as três estão preenchidas e desligado quando estão vazias; cada pessoa escolhe então endereço, hora e chave em Ajustes |
 | `OFERTAS_SMTP_USER` | vazio | usuário SMTP, que também é o remetente |
 | `OFERTAS_SMTP_PASSWORD` | vazio | senha SMTP (uma senha de app de uma caixa criada só para este app) |
-| `OFERTAS_DIGEST_TO` | vazio | para onde vai o resumo. As quatro variáveis `OFERTAS_SMTP_*` e `OFERTAS_DIGEST_TO` ficam todas preenchidas ou todas vazias; vazio desliga o resumo |
+| `OFERTAS_DIGEST_TO` | vazio | opcional: o endereço padrão do resumo só da primeira conta, copiado uma vez na partida. As outras começam com o e-mail da conta, e cada pessoa pode mudar o seu em Ajustes. Só vale junto com as variáveis `OFERTAS_SMTP_*`, e é um endereço de e-mail de até 254 caracteres |
+| `OFERTAS_INVITE_CODE` | removida | um código fixo que qualquer pessoa poderia reusar. Ignorada, remova: o servidor registra um aviso na partida e a variável não abre nada; use `sudo ofertas-invite` |
 | `OFERTAS_DIGEST_FROM` | o usuário SMTP | remetente do resumo, como `Ofertas <ofertas@example.com>`. Necessário quando o usuário SMTP não é um endereço (no Resend é `resend`) |
 
 ## Testes

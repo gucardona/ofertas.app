@@ -56,9 +56,30 @@ func New(env *httpx.Env, check Checker) *Handler { return &Handler{Env: env, che
 // Routes registers the source routes on mux; user wraps the handlers that need a signed-in user.
 func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.Handler) {
 	mux.Handle("GET /api/sources", user(h.list))
-	mux.Handle("POST /api/sources", user(h.create))
-	mux.Handle("PUT /api/sources/{id}", user(h.update))
-	mux.Handle("DELETE /api/sources/{id}", user(h.remove))
+	mux.Handle("POST /api/sources", user(h.adminOnly(h.create)))
+	mux.Handle("PUT /api/sources/{id}", user(h.adminOnly(h.update)))
+	mux.Handle("DELETE /api/sources/{id}", user(h.adminOnly(h.remove)))
+}
+
+// errAdminOnly is the 403 for a person who is not the administrator trying to change the sources.
+var errAdminOnly = &httpx.APIError{Status: http.StatusForbidden, Code: "forbidden",
+	Message: "Só o administrador gerencia as fontes por enquanto."}
+
+// adminOnly runs next only for the administrator, read from the database on every request. The sources are shared
+// by everyone, so until each person has their own, only the administrator may change them.
+func (h *Handler) adminOnly(next httpx.HandlerFunc) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var admin bool
+		err := h.DB.QueryRowContext(r.Context(), `SELECT is_admin FROM users WHERE id = ?`,
+			httpx.UserIDFrom(r.Context())).Scan(&admin)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			return errAdminOnly
+		}
+		return next(w, r)
+	}
 }
 
 // sourceDTO is a source with how it is doing and what it brought in the last 30 days.

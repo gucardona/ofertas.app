@@ -2,7 +2,9 @@ package settings_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,12 +17,15 @@ var now = time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
 
 // settingsBody is the body of GET and PUT /api/settings.
 type settingsBody struct {
-	DigestEnabled    bool `json:"digest_enabled"`
-	DigestHour       int  `json:"digest_hour"`
-	ReviewCallsToday int  `json:"review_calls_today"`
-	ReviewDailyCap   int  `json:"review_daily_cap"`
-	NtfyConfigured   bool `json:"ntfy_configured"`
-	DigestConfigured bool `json:"digest_configured"`
+	DigestEnabled    bool    `json:"digest_enabled"`
+	DigestHour       int     `json:"digest_hour"`
+	DigestTo         string  `json:"digest_to"`
+	AccountEmail     string  `json:"account_email"`
+	PushTopic        *string `json:"push_topic"`
+	NtfyServer       string  `json:"ntfy_server"`
+	ReviewCallsToday int     `json:"review_calls_today"`
+	ReviewDailyCap   int     `json:"review_daily_cap"`
+	DigestConfigured bool    `json:"digest_configured"`
 }
 
 // errorBody is the error format of every API failure.
@@ -43,7 +48,12 @@ func TestDefaults(t *testing.T) {
 	_, ana := newApp(t, nil)
 	var out settingsBody
 	ana.Do("GET", "/api/settings", nil, 200, &out)
-	want := settingsBody{DigestEnabled: true, DigestHour: 20, ReviewCallsToday: 0, ReviewDailyCap: 60, NtfyConfigured: true}
+	if out.PushTopic == nil || len(*out.PushTopic) != 43 {
+		t.Fatalf("push_topic = %v, want the code made at sign-up (32 bytes in base64)", out.PushTopic)
+	}
+	out.PushTopic = nil
+	want := settingsBody{DigestEnabled: true, DigestHour: 20, AccountEmail: "ana@example.com", NtfyServer: "https://ntfy.test",
+		ReviewDailyCap: 60}
 	if out != want {
 		t.Fatalf("settings = %+v, want %+v", out, want)
 	}
@@ -111,6 +121,11 @@ func TestNtfyTest(t *testing.T) {
 	if !out["ok"] || len(pushes) != 1 || pushes[0].Title != "Teste do ofertas.app" {
 		t.Fatalf("out = %v, pushes = %+v", out, pushes)
 	}
+	var mine settingsBody
+	ana.Do("GET", "/api/settings", nil, 200, &mine)
+	if got := app.Pushes().Topics(); len(got) != 1 || mine.PushTopic == nil || got[0] != *mine.PushTopic {
+		t.Fatalf("test push went to %q, want the caller's own push code", got)
+	}
 
 	app.Pushes().Fail(errors.New("ntfy down"))
 	var bad errorBody
@@ -123,12 +138,7 @@ func TestNtfyTest(t *testing.T) {
 }
 
 func TestNtfyTestWithoutNtfy(t *testing.T) {
-	_, ana := newApp(t, func(c *config.Config) { c.NtfyTopic = "" })
-	var cfg settingsBody
-	ana.Do("GET", "/api/settings", nil, 200, &cfg)
-	if cfg.NtfyConfigured {
-		t.Error("ntfy_configured = true without a topic")
-	}
+	_, ana := newApp(t, func(c *config.Config) { c.NtfyServer = "" })
 	var out errorBody
 	if got := ana.DoRaw("POST", "/api/settings/ntfy-test", nil, &out); got != 409 {
 		t.Fatalf("status %d, want 409", got)
@@ -140,7 +150,8 @@ func TestNtfyTestWithoutNtfy(t *testing.T) {
 
 func TestNeedsLogin(t *testing.T) {
 	anon := apitest.New(t).Anon()
-	for _, r := range [][2]string{{"GET", "/api/settings"}, {"PUT", "/api/settings"}, {"POST", "/api/settings/ntfy-test"}} {
+	for _, r := range [][2]string{{"GET", "/api/settings"}, {"PUT", "/api/settings"}, {"POST", "/api/settings/ntfy-test"},
+		{"POST", "/api/settings/digest-test"}, {"POST", "/api/settings/push-topic/rotate"}} {
 		if got := anon.Status(r[0], r[1], nil); got != 401 {
 			t.Errorf("%s %s: status %d, want 401", r[0], r[1], got)
 		}
@@ -222,6 +233,9 @@ func TestDigestTest(t *testing.T) {
 	if !out["ok"] || len(subjects) != 1 || !strings.HasPrefix(subjects[0], "[Teste] Ofertas de hoje") {
 		t.Fatalf("out = %v, subjects = %q", out, subjects)
 	}
+	if got := app.Mails().Recipients(); len(got) != 1 || got[0] != "ana@example.com" {
+		t.Fatalf("test digest went to %q, want the account e-mail", got)
+	}
 
 	app.Mails().Fail(errors.New("smtp down"))
 	var bad errorBody
@@ -241,5 +255,207 @@ func TestDigestTestWithoutDigest(t *testing.T) {
 	}
 	if out.Error.Message != "O resumo por e-mail não está configurado neste servidor." {
 		t.Errorf("message = %q", out.Error.Message)
+	}
+}
+
+func TestUpdateDigestTo(t *testing.T) {
+	tests := []struct {
+		name, give, want string
+		wantStatus       int
+	}{
+		{"plain address", "compras@example.com", "compras@example.com", 200},
+		{"display name is dropped", "Ana Souza <compras@example.com>", "compras@example.com", 200},
+		{"empty clears", "", "", 200},
+		{"not an address", "compras", "", 400},
+		{"two addresses", "a@example.com, b@example.com", "", 400},
+		{"line break", "a@example.com\r\nBcc: x@example.com", "", 400},
+		{"too long", strings.Repeat("a", 250) + "@example.com", "", 400},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ana := newApp(t, nil)
+			var out errorBody
+			var ok settingsBody
+			status := ana.DoRaw("PUT", "/api/settings", map[string]any{"digest_to": "antes@example.com"}, &ok)
+			if status != 200 {
+				t.Fatalf("setup: status %d", status)
+			}
+			var raw map[string]any
+			status = ana.DoRaw("PUT", "/api/settings", map[string]any{"digest_to": tt.give}, &raw)
+			if status != tt.wantStatus {
+				t.Fatalf("status %d, want %d; body %v", status, tt.wantStatus, raw)
+			}
+			ana.Do("GET", "/api/settings", nil, 200, &ok)
+			if tt.wantStatus == 200 {
+				if ok.DigestTo != tt.want {
+					t.Errorf("digest_to = %q, want %q", ok.DigestTo, tt.want)
+				}
+				return
+			}
+			_ = ana.DoRaw("PUT", "/api/settings", map[string]any{"digest_to": tt.give}, &out)
+			if out.Error.Fields["digest_to"] != "Informe um e-mail válido." {
+				t.Errorf("error = %+v", out.Error)
+			}
+			if ok.DigestTo != "antes@example.com" {
+				t.Errorf("digest_to = %q after a rejected value, want it kept", ok.DigestTo)
+			}
+		})
+	}
+}
+
+// pushTopicOf returns the caller's push code from GET /api/settings, "" when null.
+func pushTopicOf(t *testing.T, c *apitest.Client) string {
+	t.Helper()
+	var out settingsBody
+	c.Do("GET", "/api/settings", nil, 200, &out)
+	if out.PushTopic == nil {
+		return ""
+	}
+	return *out.PushTopic
+}
+
+func TestSettingsArePerUser(t *testing.T) {
+	app, ana := newApp(t, nil)
+	bia := app.SecondUser()
+	anaTopic, biaTopic := pushTopicOf(t, ana), pushTopicOf(t, bia)
+	if anaTopic == "" || biaTopic == "" || anaTopic == biaTopic {
+		t.Fatalf("push codes: %q and %q, want two different ones", anaTopic, biaTopic)
+	}
+
+	bia.Do("PUT", "/api/settings", map[string]any{"digest_enabled": false, "digest_hour": 6, "digest_to": "bia@trabalho.example"}, 200, nil)
+	var a, b settingsBody
+	ana.Do("GET", "/api/settings", nil, 200, &a)
+	bia.Do("GET", "/api/settings", nil, 200, &b)
+	if !a.DigestEnabled || a.DigestHour != 20 || a.DigestTo != "" {
+		t.Errorf("Ana's settings changed by Bia's update: %+v", a)
+	}
+	if b.DigestEnabled || b.DigestHour != 6 || b.DigestTo != "bia@trabalho.example" || b.AccountEmail != "segunda@example.com" {
+		t.Errorf("Bia's settings = %+v", b)
+	}
+
+	var rot map[string]string
+	bia.Do("POST", "/api/settings/push-topic/rotate", nil, 200, &rot)
+	if rot["push_topic"] == "" || rot["push_topic"] == biaTopic || len(rot["push_topic"]) != 43 {
+		t.Errorf("rotate returned %q", rot["push_topic"])
+	}
+	if got := pushTopicOf(t, bia); got != rot["push_topic"] {
+		t.Errorf("Bia's stored code = %q, want the rotated one", got)
+	}
+	if got := pushTopicOf(t, ana); got != anaTopic {
+		t.Errorf("Ana's code changed by Bia's rotate: %q", got)
+	}
+
+	// the code of one person never shows up in the answers to the other
+	var raw map[string]any
+	ana.Do("GET", "/api/settings", nil, 200, &raw)
+	if strings.Contains(fmt.Sprint(raw), biaTopic) || strings.Contains(fmt.Sprint(raw), rot["push_topic"]) {
+		t.Error("Ana's settings show Bia's push code")
+	}
+}
+
+func TestRotateCreatesACodeWhenThereIsNone(t *testing.T) {
+	app, ana := newApp(t, nil)
+	app.Exec(`UPDATE users SET push_topic = NULL`)
+	if got := pushTopicOf(t, ana); got != "" {
+		t.Fatalf("push_topic = %q, want null", got)
+	}
+	var rot map[string]string
+	ana.Do("POST", "/api/settings/push-topic/rotate", nil, 200, &rot)
+	if len(rot["push_topic"]) != 43 || pushTopicOf(t, ana) != rot["push_topic"] {
+		t.Errorf("rotate = %v", rot)
+	}
+}
+
+func TestNtfyTestWithoutACode(t *testing.T) {
+	app, ana := newApp(t, nil)
+	app.Exec(`UPDATE users SET push_topic = NULL`)
+	var out errorBody
+	if got := ana.DoRaw("POST", "/api/settings/ntfy-test", nil, &out); got != 409 {
+		t.Fatalf("status %d, want 409", got)
+	}
+	if out.Error.Message != "Você ainda não tem um código de notificação." {
+		t.Errorf("message = %q", out.Error.Message)
+	}
+	if n := len(app.Pushes().All()); n != 0 {
+		t.Errorf("pushes = %d, want 0", n)
+	}
+}
+
+func TestTestSendsGoToTheCaller(t *testing.T) {
+	app, ana := newApp(t, withDigest)
+	bia := app.SecondUser()
+	bia.Do("PUT", "/api/settings", map[string]any{"digest_to": "bia@trabalho.example"}, 200, nil)
+	bia.Do("POST", "/api/settings/ntfy-test", nil, 200, nil)
+	bia.Do("POST", "/api/settings/digest-test", nil, 200, nil)
+	if got := app.Pushes().Topics(); len(got) != 1 || got[0] != pushTopicOf(t, bia) {
+		t.Errorf("push topics = %q, want Bia's code only", got)
+	}
+	if got := app.Mails().Recipients(); len(got) != 1 || got[0] != "bia@trabalho.example" {
+		t.Errorf("recipients = %q, want Bia's digest_to", got)
+	}
+	ana.Do("POST", "/api/settings/digest-test", nil, 200, nil)
+	if got := app.Mails().Recipients(); len(got) != 2 || got[1] != "ana@example.com" {
+		t.Errorf("recipients = %q, want Ana's account e-mail second", got)
+	}
+}
+
+func TestTestSendsAreLimitedPerUser(t *testing.T) {
+	for _, route := range []string{"/api/settings/ntfy-test", "/api/settings/digest-test", "/api/settings/push-topic/rotate"} {
+		t.Run(route, func(t *testing.T) {
+			app, ana := newApp(t, withDigest)
+			bia := app.SecondUser()
+			for i := 0; i < 3; i++ {
+				ana.Do("POST", route, nil, 200, nil)
+			}
+			var out errorBody
+			if got := ana.DoRaw("POST", route, nil, &out); got != 429 {
+				t.Fatalf("4th call: status %d, want 429", got)
+			}
+			if out.Error.Code != "rate_limited" || out.Error.Message != "Muitas tentativas. Tente de novo em uma hora." {
+				t.Errorf("error = %+v", out.Error)
+			}
+			bia.Do("POST", route, nil, 200, nil) // Bia has her own count
+			app.SetNow(func() time.Time { return now.Add(61 * time.Minute) })
+			ana.Do("POST", route, nil, 200, nil) // an hour later Ana can go on
+		})
+	}
+}
+
+func TestTestSendLimitsArePerAction(t *testing.T) {
+	_, ana := newApp(t, withDigest)
+	for i := 0; i < 3; i++ {
+		ana.Do("POST", "/api/settings/ntfy-test", nil, 200, nil)
+	}
+	var out errorBody
+	if got := ana.DoRaw("POST", "/api/settings/ntfy-test", nil, &out); got != 429 {
+		t.Fatalf("4th ntfy-test: status %d, want 429", got)
+	}
+	// the used-up action must not block the others
+	ana.Do("POST", "/api/settings/digest-test", nil, 200, nil)
+	ana.Do("POST", "/api/settings/push-topic/rotate", nil, 200, nil)
+}
+
+func TestConcurrentRotateLeavesOneOfTheReturnedCodes(t *testing.T) {
+	_, ana := newApp(t, nil)
+	codes := make([]string, 2)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out struct {
+				PushTopic string `json:"push_topic"`
+			}
+			if got := ana.DoRaw("POST", "/api/settings/push-topic/rotate", nil, &out); got != 200 {
+				t.Errorf("rotate %d: status %d, want 200", i, got)
+			}
+			codes[i] = out.PushTopic
+		}()
+	}
+	wg.Wait()
+	var s settingsBody
+	ana.Do("GET", "/api/settings", nil, 200, &s)
+	if codes[0] == codes[1] || codes[0] == "" || s.PushTopic == nil || (*s.PushTopic != codes[0] && *s.PushTopic != codes[1]) {
+		t.Fatalf("stored %v, returned %q: the stored code must be one of the two returned", s.PushTopic, codes)
 	}
 }

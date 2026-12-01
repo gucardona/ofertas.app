@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -49,26 +50,70 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 
-func TestLoadInviteCode(t *testing.T) {
-	c, err := Load(env(nil))
-	if err != nil || c.InviteCode != "" {
-		t.Fatalf("no invite code by default: %+v, %v", c, err)
+func TestLoadIgnoresTheFixedInviteCode(t *testing.T) {
+	// the reusable code no longer exists: the app starts, flags it so main can warn, and never keeps the value
+	tests := []struct {
+		give string
+		want bool
+	}{
+		{"open-sesame-42", true},
+		{"  spaces-only-around  ", true},
+		{"   ", false},
+		{"", false},
 	}
-	c, err = Load(env(map[string]string{"OFERTAS_INVITE_CODE": "  open-sesame-42  "}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.InviteCode != "open-sesame-42" {
-		t.Fatalf("the code should be trimmed, got %q", c.InviteCode)
+	for _, tt := range tests {
+		c, err := Load(env(map[string]string{"OFERTAS_INVITE_CODE": tt.give}))
+		if err != nil {
+			t.Fatalf("OFERTAS_INVITE_CODE=%q must not stop the app: %v", tt.give, err)
+		}
+		if c.InviteCodeIgnored != tt.want {
+			t.Errorf("OFERTAS_INVITE_CODE=%q: InviteCodeIgnored = %v, want %v", tt.give, c.InviteCodeIgnored, tt.want)
+		}
+		if strings.Contains(fmt.Sprintf("%+v", c), strings.TrimSpace(tt.give)) && strings.TrimSpace(tt.give) != "" {
+			t.Errorf("the value must not be kept in the config: %+v", c)
+		}
 	}
 }
 
-func TestLoadRejectsAShortInviteCode(t *testing.T) {
-	// a short code is a guessable one: refuse to start rather than run with a weak secret
-	for _, code := range []string{"abc", "1234567", "  short  "} {
-		if _, err := Load(env(map[string]string{"OFERTAS_INVITE_CODE": code})); err == nil {
-			t.Errorf("OFERTAS_INVITE_CODE=%q should be rejected", code)
+func TestLoadDigestTo(t *testing.T) {
+	smtp := map[string]string{"OFERTAS_SMTP_ADDR": "smtp.example.com:587", "OFERTAS_SMTP_USER": "u", "OFERTAS_SMTP_PASSWORD": "p"}
+	with := func(to string) map[string]string {
+		m := map[string]string{"OFERTAS_DIGEST_TO": to}
+		for k, v := range smtp {
+			m[k] = v
 		}
+		return m
+	}
+	long := strings.Repeat("a", 250) + "@example.com"
+	tests := []struct {
+		name    string
+		give    string
+		want    string
+		wantErr bool
+	}{
+		{"plain", "ana@example.com", "ana@example.com", false},
+		{"display name is dropped", "Ana <ana@example.com>", "ana@example.com", false},
+		{"padding", "  ana@example.com ", "ana@example.com", false},
+		{"not an address", "nao-e-email", "", true},
+		{"too long", long, "", true},
+		{"line break", "ana@example.com\r\nBcc: x@example.com", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(env(with(tt.give)))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if !strings.Contains(err.Error(), "OFERTAS_DIGEST_TO") || strings.Contains(err.Error(), "nao-e-email") {
+					t.Errorf("error should name the variable and not echo the value: %v", err)
+				}
+				return
+			}
+			if c.DigestTo != tt.want {
+				t.Errorf("DigestTo = %q, want %q", c.DigestTo, tt.want)
+			}
+		})
 	}
 }
 
@@ -197,34 +242,54 @@ func TestLoadNtfy(t *testing.T) {
 }
 
 func TestLoadDigest(t *testing.T) {
-	full := map[string]string{
+	smtp := map[string]string{
 		"OFERTAS_SMTP_ADDR": "smtp.example.com:587", "OFERTAS_SMTP_USER": "radar@example.com",
-		"OFERTAS_SMTP_PASSWORD": "app password", "OFERTAS_DIGEST_TO": "eu@example.com",
+		"OFERTAS_SMTP_PASSWORD": "app password",
 	}
-	c, err := Load(env(full))
-	if err != nil || !c.DigestEnabled() || c.SMTPPassword != "app password" || c.DigestTo != "eu@example.com" {
-		t.Fatalf("all four set: %+v, %v", c, err)
+	c, err := Load(env(smtp))
+	if err != nil || !c.DigestEnabled() || c.SMTPPassword != "app password" || c.DigestTo != "" {
+		t.Fatalf("the three SMTP settings: %+v, %v", c, err)
 	}
-	for missing := range full {
-		partial := map[string]string{}
-		for k, v := range full {
-			if k != missing {
-				partial[k] = v
+	withTo := map[string]string{"OFERTAS_DIGEST_TO": "eu@example.com"}
+	for k, v := range smtp {
+		withTo[k] = v
+	}
+	c, err = Load(env(withTo))
+	if err != nil || !c.DigestEnabled() || c.DigestTo != "eu@example.com" {
+		t.Fatalf("with the optional default recipient: %+v, %v", c, err)
+	}
+	for missing := range smtp {
+		for name, base := range map[string]map[string]string{"without the recipient": smtp, "with the recipient": withTo} {
+			partial := map[string]string{}
+			for k, v := range base {
+				if k != missing {
+					partial[k] = v
+				}
 			}
-		}
-		if _, err := Load(env(partial)); err == nil {
-			t.Errorf("without %s the digest settings should be rejected", missing)
+			c, err := Load(env(partial))
+			if err == nil {
+				t.Errorf("%s, without %s the SMTP settings should be rejected", name, missing)
+			}
+			if err != nil && !strings.Contains(err.Error(), "OFERTAS_SMTP_") {
+				t.Errorf("the error should name the SMTP settings: %v", err)
+			}
+			if err == nil && c.DigestEnabled() {
+				t.Errorf("%s, without %s the digest must not be enabled", name, missing)
+			}
 		}
 	}
 	if _, err := Load(env(map[string]string{"OFERTAS_DIGEST_TO": "eu@example.com"})); err == nil {
 		t.Error("a lone OFERTAS_DIGEST_TO should be rejected")
+	}
+	if c, err := Load(env(nil)); err != nil || c.DigestEnabled() {
+		t.Errorf("no settings: the digest is off and Load works: %+v, %v", c, err)
 	}
 }
 
 func TestLoadDigestFrom(t *testing.T) {
 	smtp := map[string]string{
 		"OFERTAS_SMTP_ADDR": "smtp.resend.com:587", "OFERTAS_SMTP_USER": "resend",
-		"OFERTAS_SMTP_PASSWORD": "secret", "OFERTAS_DIGEST_TO": "eu@example.com",
+		"OFERTAS_SMTP_PASSWORD": "secret",
 	}
 	with := func(extra map[string]string) map[string]string {
 		m := map[string]string{}

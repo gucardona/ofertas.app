@@ -34,14 +34,11 @@ import (
 	"ofertas/internal/testutil"
 )
 
-// Invite is the invite code every test app is configured with.
-const Invite = "test-invite-code"
-
 // InternalToken is the token of the internal listener every test app is configured with.
 const InternalToken = "test-internal-token-0123456789abcdef"
 
-// ntfyTopic is the ntfy topic every test app is configured with, long enough to pass for a real one.
-const ntfyTopic = "test-ntfy-topic-0123456789abcdef0123"
+// ntfyServer is the ntfy server every test app is configured with; nothing is sent to it, Pushes stands in.
+const ntfyServer = "https://ntfy.test"
 
 // init lowers the bcrypt cost so sign-ups in tests are fast.
 func init() { auth.BcryptCost = bcrypt.MinCost }
@@ -61,18 +58,20 @@ type App struct {
 // Mails is the e-mail stand-in of a test app: it records every message, or fails when told to.
 type Mails struct {
 	mu      sync.Mutex
+	to      []string
 	subject []string
 	html    []string
 	err     error
 }
 
-// Send records the message, or returns the error set with Fail.
-func (m *Mails) Send(subject, htmlBody, _ string) error {
+// Send records the message and its recipient, or returns the error set with Fail.
+func (m *Mails) Send(to, subject, htmlBody, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.err != nil {
 		return m.err
 	}
+	m.to = append(m.to, to)
 	m.subject = append(m.subject, subject)
 	m.html = append(m.html, htmlBody)
 	return nil
@@ -85,6 +84,13 @@ func (m *Mails) Subjects() []string {
 	return append([]string(nil), m.subject...)
 }
 
+// Recipients returns the addresses of the messages recorded so far, in the order of Subjects.
+func (m *Mails) Recipients() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.to...)
+}
+
 // Fail makes every later send fail with err; nil makes them work again.
 func (m *Mails) Fail(err error) {
 	m.mu.Lock()
@@ -94,20 +100,29 @@ func (m *Mails) Fail(err error) {
 
 // Pushes is the ntfy stand-in of a test app: it records every push, or fails when told to.
 type Pushes struct {
-	mu   sync.Mutex
-	list []notify.Push
-	err  error
+	mu     sync.Mutex
+	list   []notify.Push
+	topics []string
+	err    error
 }
 
-// Send records p, or returns the error set with Fail.
-func (p *Pushes) Send(_ context.Context, push notify.Push) error {
+// Send records p and the topic it went to, or returns the error set with Fail.
+func (p *Pushes) Send(_ context.Context, topic string, push notify.Push) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.err != nil {
 		return p.err
 	}
 	p.list = append(p.list, push)
+	p.topics = append(p.topics, topic)
 	return nil
+}
+
+// Topics returns the ntfy topics of the pushes recorded so far, in the order of All.
+func (p *Pushes) Topics() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.topics...)
 }
 
 // All returns the pushes recorded so far.
@@ -151,8 +166,8 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 		t.Fatal(err)
 	}
 	loc, _ := time.LoadLocation("America/Sao_Paulo")
-	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3, InviteCode: Invite,
-		InternalToken: InternalToken, NtfyTopic: ntfyTopic, ReviewDailyCap: 60}
+	cfg := config.Config{Location: loc, CookieSecure: false, BackupDir: filepath.Join(testutil.TempDir(t), "backups"), BackupKeep: 3,
+		InternalToken: InternalToken, NtfyServer: ntfyServer, ReviewDailyCap: 60}
 	if tweak != nil {
 		tweak(&cfg)
 	}
@@ -160,7 +175,7 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a := &App{t: t, pushes: &Pushes{}, mails: &Mails{}, channels: &channels{known: map[string]bool{}}}
 	r := &radar.Radar{DB: d, Cfg: cfg, Log: log, Now: func() time.Time { return a.s.Now() }}
-	if cfg.NtfyTopic != "" { // like main: no topic, no pushes
+	if cfg.NtfyServer != "" { // like main: no server, no pushes
 		r.Ntfy = a.pushes
 	}
 	if cfg.DigestEnabled() { // like main: no SMTP settings, no digest
@@ -260,12 +275,34 @@ func (j serverClockJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.CookieJar.SetCookies(u, cookies)
 }
 
-// Register creates a user and keeps the session cookie.
+// NewInvite stores a single-use invite code valid for an hour and returns it.
+func (a *App) NewInvite() string {
+	a.t.Helper()
+	code, _, err := auth.CreateInvite(context.Background(), a.s.DB, a.s.Now(), time.Hour)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	return code
+}
+
+// Register creates a user and keeps the session cookie. The first user signs up with no code and becomes the
+// administrator; every later one gets a fresh single-use invite, as in production.
 func (a *App) Register(name, email string) *Client {
 	a.t.Helper()
+	body := map[string]string{"name": name, "email": email, "password": "senha-segura"}
+	if CountRows(a.t, a, `SELECT COUNT(*) FROM users`) > 0 {
+		body["inviteCode"] = a.NewInvite()
+	}
 	c := a.Anon()
-	c.Do("POST", "/api/auth/register", map[string]string{"name": name, "email": email, "password": "senha-segura", "inviteCode": Invite}, 201, &c.User)
+	c.Do("POST", "/api/auth/register", body, 201, &c.User)
 	return c
+}
+
+// SecondUser registers another account through a single-use invite and returns its client. Call it after the
+// first account exists, so the second one is a plain, invited user and not the administrator.
+func (a *App) SecondUser() *Client {
+	a.t.Helper()
+	return a.Register("Segunda Pessoa", "segunda@example.com")
 }
 
 // DoRaw makes the request and returns the status without asserting it; out (if not nil) receives the JSON body.

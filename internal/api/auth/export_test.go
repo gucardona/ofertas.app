@@ -26,3 +26,6 @@ var ModeFor = modeFor
 
 // ClientIP exposes clientIP to the tests.
 func ClientIP(r *http.Request) string { return clientIP(r) }
+
+// CreateInviteWith exposes createInvite to the tests, so they can force a collision with their own generator.
+var CreateInviteWith = createInvite
