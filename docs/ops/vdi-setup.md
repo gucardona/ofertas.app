@@ -51,6 +51,10 @@ It prints a single line, for example `Código: K3J9-XQ2M-7PRT (vale até 15/11/2
 
 `OFERTAS_INVITE_CODE` (a fixed code anyone holding it could reuse) is no longer accepted: the service refuses to start while the line is in the file, so **remove it** before deploying this version and use `sudo ofertas-invite` instead.
 
+**Before inviting anyone:** do not invite anyone until per-person sources (stage 2) are deployed. Until then a new account shares the sources, and so shares the first account's list.
+
+**How an invited person gets their push code.** Sign-up creates a random push code for each account. The person opens Ajustes, "Notificações no celular", and follows the steps there: install the ntfy app, add the server and the code. "Gerar novo código" replaces it. The code is shown only to its owner; do not ask for it or paste it anywhere.
+
 `OFERTAS_COOKIE_SECURE` stays at the default (`true`), so access must be over HTTPS (step 4).
 
 The file holds secrets (the internal token, the ntfy topic and the SMTP password). Make it readable by root only; systemd reads it as root before starting the app as the `ofertas` user, so the app still receives the variables:
@@ -59,6 +63,18 @@ The file holds secrets (the internal token, the ntfy topic and the SMTP password
 chown root:root /etc/ofertas/production.env
 chmod 600 /etc/ofertas/production.env
 ```
+
+## Deploying the multi-user release (migration 0005)
+
+What changes at the next deploy:
+
+- Migration `0005_users.sql` runs on start. Before it, the server saves `ofertas.db.pre-v4.bak` next to the database.
+- The existing account becomes the administrator. It keeps every topic, and its digest switch, hour and last-sent date move from the settings table to its own row.
+- At start, `OFERTAS_NTFY_TOPIC` and `OFERTAS_DIGEST_TO` are copied once into that account (only into empty fields). After that the account's own values in Ajustes win, and the two variables can stay in the file or be removed.
+- `OFERTAS_INVITE_CODE` must not be set: the server refuses to start with it. Remove the line from `/etc/ofertas/production.env` before the deploy.
+- The digest is on when the three `OFERTAS_SMTP_*` settings are set.
+
+**Rollback caveat.** The previous binary refuses a database whose version is newer than it knows, so it cannot run on version 5. Rolling back the release is not enough: stop the service, restore `ofertas.db.pre-v4.bak` over the database and deploy the previous release. Everything written after the deploy is lost. The header of `0005_users.sql` also lists a manual rollback for a database with no other accounts. Do not run any of this without checking first; it touches the production database.
 
 ## 3. systemd
 
