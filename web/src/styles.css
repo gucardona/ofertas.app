@@ -504,3 +504,12 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 /* ---------- Em análise: Claude's pause and the manual decision ---------- */
 .review-note { margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface); color: var(--ink); font-size: 14px; }
 .deal .decide { display: flex; gap: 8px; margin-top: 8px; }
+
+/* ---------- Ajustes: Conta and Notificações ---------- */
+.screen > .sec { display: grid; gap: 12px; margin-top: 22px; }
+.screen > .sec > h2 { margin: 0; }
+.screen .sec .group-title { margin-top: 4px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.list-row.stacked > .meta { flex: 1 0 100%; }
+.list-row .lr-label .meta { display: block; }
+a.list-row { text-decoration: none; }
