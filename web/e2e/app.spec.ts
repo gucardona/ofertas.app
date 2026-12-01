@@ -155,17 +155,42 @@ test("a new topic created through the sheet is listed, and Ofertas says nothing 
   await expect(row).toBeHidden();
 });
 
-test("a person who is not the administrator cannot turn a source off, and says why", async ({ page }) => {
-  // every account here is invited, so none is the administrator (until stage 2, only the administrator changes sources)
+test("an invited account switches off and unfollows its own sources, is told why a channel is refused, and the shipped sources stay as they were", async ({ page }) => {
   await signUpAndEnter(page, "Fabi");
   const nav = page.getByRole("navigation", { name: "Navegação" }).filter({ visible: true });
   await nav.getByRole("link", { name: "Fontes" }).click();
-  const source = page.getByRole("switch", { name: "VRL Melhores Promoções" });
-  await expect(source).toHaveAttribute("aria-checked", "true");
-  await source.click();
-  await expect(page.getByText("Só o administrador gerencia as fontes por enquanto.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Como funciona" })).toBeVisible();
+  await expect(page.getByText("5 de 15 canais")).toBeVisible();
+
+  const shipped = page.getByRole("switch", { name: "VRL Melhores Promoções" });
+  await expect(shipped).toHaveAttribute("aria-checked", "true");
+  await shipped.click();
+  await expect(shipped).toHaveAttribute("aria-checked", "false");
   await page.reload();
-  await expect(source).toHaveAttribute("aria-checked", "true");
+  await expect(shipped).toHaveAttribute("aria-checked", "false");
+  await shipped.click();
+  await expect(shipped).toHaveAttribute("aria-checked", "true");
+
+  await expect(page.getByRole("button", { name: /Promobit/ })).toHaveCount(0); // Promobit: a switch only, no way to unfollow
+
+  await page.getByRole("button", { name: "Adicionar canal" }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByRole("group", { name: "O que pode adicionar" })).toBeVisible();
+  await sheet.getByLabel("@ do canal").fill("https://wa.me/5511999999999");
+  await sheet.getByRole("button", { name: "Adicionar" }).click();
+  await expect(sheet.getByText("O WhatsApp não é suportado. Procure o mesmo canal no Telegram.")).toBeVisible();
+  await sheet.getByLabel("@ do canal").fill("vrlofertas");
+  await sheet.getByRole("button", { name: "Adicionar" }).click();
+  await expect(sheet.getByText("Você já segue este canal.")).toBeVisible();
+  await sheet.getByRole("button", { name: "Fechar" }).click();
+
+  await page.getByRole("button", { name: /KaBuM/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Deixar de seguir" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(page.getByText("Você deixou de seguir este canal")).toBeVisible();
+  await expect(page.getByText("4 de 15 canais")).toBeVisible();
+  await expect(page.getByRole("switch", { name: /KaBuM/ })).toHaveCount(0);
+  await expect(shipped).toBeVisible(); // the others are untouched
 });
 
 test("Ajustes shows the alerts and the digest controls", async ({ page }) => {

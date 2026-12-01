@@ -57,7 +57,19 @@ describe("Fontes", () => {
     expect(rowOf("VRL Melhores Promoções").textContent).toContain("›");
     await user.click(within(rowOf("VRL Melhores Promoções")).getByRole("button", { name: /VRL Melhores Promoções/ }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("button", { name: "Excluir fonte" })).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Deixar de seguir" })).toBeTruthy();
+  });
+
+  it("explains how it works, always visible, and counts the channels against the limit of 15", async () => {
+    withSources([vrl, kabum, promobit]);
+    renderApp(<Fontes />);
+    await screen.findByRole("switch", { name: "Promobit" });
+    const how = screen.getByRole("region", { name: "Como funciona" });
+    expect(within(how).getByText(/Cada pessoa segue os próprios canais/)).toBeTruthy();
+    expect(within(how).getByText(/lê cada canal uma vez só, para todo mundo que o segue/)).toBeTruthy();
+    expect(within(how).getByText(/canais públicos do Telegram com prévia na web \(t\.me\/s\/canal\)/)).toBeTruthy();
+    expect(within(how).getByText(/WhatsApp e grupos não funcionam/)).toBeTruthy();
+    expect(screen.getByText("3 de 15 canais")).toBeTruthy();
   });
 
   it("the switch is beside the channel button, not inside it, so both work from the keyboard", async () => {
@@ -67,7 +79,7 @@ describe("Fontes", () => {
     expect(toggle.closest("button:not([role=switch])")).toBeNull();
   });
 
-  it("Adicionar canal, the last row of the list, opens the sheet for a new channel with the hint", async () => {
+  it("Adicionar canal, the last row of the list, opens the sheet for a new channel with what can be added", async () => {
     withSources([vrl, promobit]);
     const user = userEvent.setup();
     renderApp(<Fontes />);
@@ -75,7 +87,7 @@ describe("Fontes", () => {
     expect(add.closest(".list-group")?.lastElementChild).toBe(add);
     await user.click(add);
     expect(await screen.findByLabelText("@ do canal")).toBeTruthy();
-    expect(screen.getByText("O canal precisa ser público e ter prévia na web.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "O que pode adicionar" })).toBeTruthy();
   });
 
   it("a failed toggle is told on the screen", async () => {
