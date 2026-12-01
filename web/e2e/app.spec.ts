@@ -155,17 +155,16 @@ test("a new topic created through the sheet is listed, and Ofertas says nothing 
   await expect(row).toBeHidden();
 });
 
-test("a source is turned off in Fontes and stays off after a reload", async ({ page }) => {
+test("a person who is not the administrator cannot turn a source off, and says why", async ({ page }) => {
+  // every account here is invited, so none is the administrator (until stage 2, only the administrator changes sources)
   await signUpAndEnter(page, "Fabi");
   const nav = page.getByRole("navigation", { name: "Navegação" }).filter({ visible: true });
   await nav.getByRole("link", { name: "Fontes" }).click();
   const source = page.getByRole("switch", { name: "VRL Melhores Promoções" });
   await expect(source).toHaveAttribute("aria-checked", "true");
   await source.click();
-  await expect(source).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("Só o administrador gerencia as fontes por enquanto.")).toBeVisible();
   await page.reload();
-  await expect(source).toHaveAttribute("aria-checked", "false");
-  await source.click(); // leaves the database as it found it for the next project
   await expect(source).toHaveAttribute("aria-checked", "true");
 });
 
