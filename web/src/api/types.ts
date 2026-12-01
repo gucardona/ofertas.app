@@ -75,7 +75,6 @@ export interface Settings {
   ntfy_server: string;
   review_calls_today: number;
   review_daily_cap: number;
-  ntfy_configured: boolean;
   digest_configured: boolean;
 }
 

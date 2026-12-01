@@ -54,7 +54,7 @@ function Steps({ server, code, onRotate, busy }: { server: string; code: string;
         masked={!shown} onReveal={() => setShown(true)}
         extra={<button type="button" className="chip" aria-label={`${shown ? "Ocultar" : "Mostrar"} código de notificação`} onClick={() => setShown(!shown)}>{shown ? "Ocultar" : "Mostrar"}</button>}
       />
-      {host && <a className="list-row" href={`ntfys://${host}/${encodeURIComponent(code)}`}><span className="lr-label">Abrir no app ntfy</span><span className="lr-chevron" aria-hidden="true">›</span></a>}
+      {host && shown && <a className="list-row" href={`ntfys://${host}/${encodeURIComponent(code)}`}><span className="lr-label">Abrir no app ntfy</span><span className="lr-chevron" aria-hidden="true">›</span></a>}
       <div className="list-row">
         <ConfirmButton
           className="chip" label="Gerar novo código" confirmLabel="Confirmar novo código" disabled={busy}

@@ -5,7 +5,7 @@ import type { Settings } from "../../api/types";
 import { mockFetch, renderApp } from "../../test/fixtures";
 import { PushSetup } from "./PushSetup";
 
-const s: Settings = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 0, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
+const s: Settings = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 0, review_daily_cap: 60, digest_configured: true };
 
 function setup(over: Partial<Settings> = {}) {
   const r = renderApp(<PushSetup s={{ ...s, ...over }} />);
@@ -53,12 +53,17 @@ describe("PushSetup", () => {
     await waitFor(() => expect(window.getSelection()?.toString()).toBe("codigo-da-ana"));
   });
 
-  it("opens the ntfy app with the server host and the code, only on https", () => {
+  it("opens the ntfy app with the server host and the code, only while the code is shown and on https", async () => {
     mockFetch();
-    const { unmount } = setup();
+    const { user, unmount } = setup();
+    expect(screen.queryByRole("link", { name: "Abrir no app ntfy" })).toBeNull(); // masked: the code is not in any link either
+    await user.click(screen.getByRole("button", { name: "Mostrar código de notificação" }));
     expect(screen.getByRole("link", { name: "Abrir no app ntfy" }).getAttribute("href")).toBe("ntfys://ntfy.sh/codigo-da-ana");
+    await user.click(screen.getByRole("button", { name: "Ocultar código de notificação" }));
+    expect(screen.queryByRole("link", { name: "Abrir no app ntfy" })).toBeNull();
     unmount();
-    setup({ ntfy_server: "http://ntfy.local" });
+    const other = setup({ ntfy_server: "http://ntfy.local" });
+    await other.user.click(screen.getByRole("button", { name: "Mostrar código de notificação" }));
     expect(screen.queryByRole("link", { name: "Abrir no app ntfy" })).toBeNull();
   });
 

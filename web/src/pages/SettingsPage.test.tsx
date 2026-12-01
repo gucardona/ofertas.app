@@ -9,7 +9,7 @@ import { appCtx, bodyOf, mockFetch as rawMockFetch } from "../test/fixtures";
 import { ToastProvider } from "../ui/Toast";
 import { Settings } from "./Settings";
 
-const settings: SettingsData = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 12, review_daily_cap: 60, ntfy_configured: true, digest_configured: true };
+const settings: SettingsData = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 12, review_daily_cap: 60, digest_configured: true };
 
 /** Answers GET /api/settings with `settings` (or `over` of it), and everything else with `reply`. */
 function mockFetch(reply: Parameters<typeof rawMockFetch>[0] = {}, over: Partial<SettingsData> = {}) {
@@ -291,5 +291,36 @@ describe("Settings, avisos", () => {
     const toggle = await screen.findByRole("switch", { name: "Resumo diário por e-mail" });
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("E-mail não configurado no servidor")).toBeTruthy();
+  });
+
+  it("after a new code is made, Mostrar shows the new one and the app link ends with it", async () => {
+    let code = "codigo-da-ana";
+    const fetch = rawMockFetch((url, init) => {
+      if (url === "/api/settings/push-topic/rotate") { code = "codigo-novo"; return { body: { push_topic: code } }; }
+      if (url === "/api/settings" && init.method === "GET") return { body: { ...settings, push_topic: code } };
+      return {};
+    });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Gerar novo código de notificação" }));
+    await user.click(screen.getByRole("button", { name: /Confirmar/ }));
+    await waitFor(() => expect(fetch.mock.calls.some((c) => c[0] === "/api/settings/push-topic/rotate")).toBe(true));
+    await waitFor(() => expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings").length).toBeGreaterThan(1));
+    await user.click(await screen.findByRole("button", { name: "Mostrar código de notificação" }));
+    expect(await screen.findByText("codigo-novo")).toBeTruthy();
+    expect(screen.queryByText("codigo-da-ana")).toBeNull();
+    expect(screen.getByRole("link", { name: "Abrir no app ntfy" }).getAttribute("href")!.endsWith("/codigo-novo")).toBe(true);
+  });
+
+  it("a 429 on the new code and on the push test row shows the server message and offers no retry", async () => {
+    const limited = { status: 429, body: { error: { code: "rate_limited", message: "Muitas tentativas. Tente de novo em uma hora.", fields: {} } } };
+    mockFetch(limited);
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Gerar novo código de notificação" }));
+    await user.click(screen.getByRole("button", { name: /Confirmar/ }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Muitas tentativas. Tente de novo em uma hora."));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Enviar notificação de teste/ }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Muitas tentativas. Tente de novo em uma hora."));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 });
