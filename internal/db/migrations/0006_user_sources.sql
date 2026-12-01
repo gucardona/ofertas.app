@@ -5,6 +5,9 @@
 -- Rollback: restore <db>.pre-v5.bak (it loses everything written after the deploy), or run
 --   DROP TABLE user_sources; ALTER TABLE sources DROP COLUMN is_default; PRAGMA user_version = 5;
 -- and deploy the previous release.
+-- After the SQL rollback the old binary reads sources.enabled again: it fetches every channel anyone added, and it
+-- loses the switches people changed after the deploy, which only live in user_sources. Restoring <db>.pre-v5.bak is
+-- the safe path.
 CREATE TABLE user_sources (
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   source_id  INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,

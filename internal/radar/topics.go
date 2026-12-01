@@ -19,7 +19,7 @@ var ErrNoTopic = errors.New("radar: topic not found")
 // topic is a topic with the rules the matcher needs.
 type topic struct {
 	id     int64
-	owner  int64 // the account that owns it; 0 when it has none
+	owner  int64 // the account that owns it; 0 when it has none, and a topic with no owner matches nothing
 	name   string
 	urgent bool
 	paused bool
@@ -28,8 +28,16 @@ type topic struct {
 
 // loadTopics returns every topic with its terms, or only the topic with the given id when id is not zero.
 func (r *Radar) loadTopics(ctx context.Context, id int64) ([]topic, error) {
+	return r.loadTopicsOf(ctx, id, 0)
+}
+
+// loadTopicsOf is loadTopics for the topics of one account when owner is not zero. It reads only their rows, so a
+// person's change never loads everyone else's topics.
+func (r *Radar) loadTopicsOf(ctx context.Context, id, owner int64) ([]topic, error) {
+	const scope = `(? = 0 OR id = ?) AND (? = 0 OR user_id = ?)`
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, COALESCE(user_id, 0), name, urgent, paused, COALESCE(max_price_cents, 0) FROM topics WHERE ? = 0 OR id = ? ORDER BY id`, id, id)
+		`SELECT id, COALESCE(user_id, 0), name, urgent, paused, COALESCE(max_price_cents, 0) FROM topics WHERE `+scope+` ORDER BY id`,
+		id, id, owner, owner)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load topics: %w", err)
 	}
@@ -48,7 +56,9 @@ func (r *Radar) loadTopics(ctx context.Context, id int64) ([]topic, error) {
 		return nil, fmt.Errorf("radar: load topics: %w", err)
 	}
 
-	terms, err := r.DB.QueryContext(ctx, `SELECT topic_id, kind, term FROM topic_terms ORDER BY topic_id, kind, term`)
+	terms, err := r.DB.QueryContext(ctx,
+		`SELECT topic_id, kind, term FROM topic_terms WHERE topic_id IN (SELECT id FROM topics WHERE `+scope+`)
+		 ORDER BY topic_id, kind, term`, id, id, owner, owner)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load terms: %w", err)
 	}
@@ -201,13 +211,16 @@ func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 // started following it or switched it on, and pushes what is pending with the usual rules. Paused topics are left
 // alone.
 func (r *Radar) RematchSource(ctx context.Context, userID, sourceID int64) error {
-	all, err := r.loadTopics(ctx, 0)
+	if userID <= 0 {
+		return nil // owner 0 would mean every account
+	}
+	all, err := r.loadTopicsOf(ctx, 0, userID)
 	if err != nil {
 		return err
 	}
 	var topics []topic
 	for _, t := range all {
-		if t.owner == userID && !t.paused {
+		if !t.paused {
 			topics = append(topics, t)
 		}
 	}

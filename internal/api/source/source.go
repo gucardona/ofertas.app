@@ -311,17 +311,24 @@ func (h *Handler) canFollow(ctx context.Context, q httpx.Querier, userID int64, 
 	return nil
 }
 
+// rematchTimeout is how long the rematch after a follow or a switch-on may run.
+const rematchTimeout = 2 * time.Minute
+
 // afterFollow runs what a person who just followed or switched on source id needs: their topics are matched against
-// the source's recent deals, and every open screen refreshes. A failed rematch is logged, since the change itself was
-// saved and the next edit of a topic matches again.
+// the source's recent deals, and every open screen refreshes. The rematch runs on a context detached from the
+// request, so a browser tab that closes does not drop it, and stops after rematchTimeout. A failed rematch is logged,
+// since the change itself was saved and the next edit of a topic matches again.
 func (h *Handler) afterFollow(ctx context.Context, userID, id int64) {
-	if err := h.rematch.RematchSource(ctx, userID, id); err != nil && ctx.Err() == nil {
-		h.Log.WarnContext(ctx, "rematch topics for a followed source", "source", id, "err", err)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rematchTimeout)
+	defer cancel()
+	if err := h.rematch.RematchSource(rctx, userID, id); err != nil {
+		h.Log.WarnContext(rctx, "rematch topics for a followed source", "source", id, "err", err)
 	}
 	h.NotifyAll(ctx)
 }
 
-// update switches a source the caller follows on or off, for the caller only.
+// update switches a source the caller follows on or off, for the caller only. Only a real change rematches or
+// refreshes the screens.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
@@ -337,18 +344,21 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ValidationError(map[string]string{"enabled": "Informe se a fonte fica ligada."})
 	}
 	userID := httpx.UserIDFrom(r.Context())
-	res, err := h.DB.ExecContext(r.Context(), `UPDATE user_sources SET enabled = ? WHERE user_id = ? AND source_id = ?`,
-		*in.Enabled, userID, id)
-	if err != nil {
-		return err
+	var was bool
+	if err := h.DB.QueryRowContext(r.Context(), `SELECT enabled FROM user_sources WHERE user_id = ? AND source_id = ?`,
+		userID, id).Scan(&was); err != nil {
+		return err // sql.ErrNoRows is the 404 of a source the caller does not follow
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return httpx.ErrNotFound
-	}
-	if *in.Enabled {
-		h.afterFollow(r.Context(), userID, id)
-	} else {
-		h.NotifyAll(r.Context())
+	if was != *in.Enabled {
+		if _, err := h.DB.ExecContext(r.Context(), `UPDATE user_sources SET enabled = ? WHERE user_id = ? AND source_id = ?`,
+			*in.Enabled, userID, id); err != nil {
+			return err
+		}
+		if *in.Enabled { // only a switch from off to on has deals to look at again
+			h.afterFollow(r.Context(), userID, id)
+		} else {
+			h.NotifyAll(r.Context())
+		}
 	}
 	s, err := h.one(r.Context(), userID, id)
 	if err != nil {
