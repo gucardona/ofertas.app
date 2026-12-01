@@ -20,6 +20,10 @@ const (
 	msgWhatsApp = "O WhatsApp não é suportado. Procure o mesmo canal no Telegram."
 	msgHandle   = "Informe o nome de um canal público do Telegram, como @nomedocanal."
 	msgAlready  = "Você já segue este canal."
+	// msgTooMany, msgCatalogFull and msgRateLimited are the messages of the three limits.
+	msgTooMany     = "Você já segue 15 canais. Deixe de seguir algum para adicionar outro."
+	msgCatalogFull = "O app já chegou ao limite de canais. Tente outro canal que já esteja na lista."
+	msgRateLimited = "Muitas tentativas, aguarde alguns minutos"
 )
 
 // sourceBody is a source as the API returns it.
@@ -161,6 +165,25 @@ func TestAddChannelFormats(t *testing.T) {
 	}
 }
 
+// TestAddChannelHandleLength checks the edges of the length of a channel name: 5 to 32 characters.
+func TestAddChannelHandleLength(t *testing.T) {
+	tests := []struct {
+		give string
+		want int
+	}{
+		{"abcd", 400}, {"abcde", 201}, {"a2345678901234567890123456789012", 201}, {"a23456789012345678901234567890123", 400},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%d characters", len(tt.give)), func(t *testing.T) {
+			app, ana := newApp(t)
+			app.AddChannel(tt.give)
+			if got := ana.Status("POST", "/api/sources", map[string]string{"handle": tt.give}); got != tt.want {
+				t.Errorf("status %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestAddChannelRejections(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -175,6 +198,14 @@ func TestAddChannelRejections(t *testing.T) {
 		{"whatsapp group", "chat.whatsapp.com/AbCdEfGh123", msgWhatsApp},
 		{"whatsapp channel", "https://whatsapp.com/channel/0029Va", msgWhatsApp},
 		{"too short", "abc", msgHandle},
+		{"4 characters is still too short", "abcd", msgHandle},
+		{"33 characters", "a23456789012345678901234567890123", msgHandle},
+		{"a query string on a channel link", "t.me/canal_legal?start=x", msgHandle},
+		{"an invite behind the preview path", "t.me/s/+abcdefgh", msgHandle},
+		{"an invite link in capitals", "T.ME/+abcdefgh", msgInvite},
+		{"the Kelvin sign is not a k", "\u212Aanal_legal", msgHandle},
+		{"whitespace inside", "canal legal", msgHandle},
+		{"a tab inside", "canal\tlegal", msgHandle},
 		{"too long", "a23456789012345678901234567890123", msgHandle},
 		{"bad characters", "canal-com-hifen", msgHandle},
 		{"empty", "", msgHandle},
@@ -279,8 +310,8 @@ func TestAddLimits(t *testing.T) {
 		if got := ana.DoRaw("POST", "/api/sources", map[string]string{"handle": "canal_extra"}, &out); got != 409 {
 			t.Fatalf("status %d, want 409", got)
 		}
-		if out.Error.Message == "" || out.Error.Message == msgAlready {
-			t.Errorf("message = %q", out.Error.Message)
+		if out.Error.Message != msgTooMany {
+			t.Errorf("message = %q, want %q", out.Error.Message, msgTooMany)
 		}
 		if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM user_sources WHERE user_id = `+strconv.FormatInt(ana.User.ID, 10)); n != 15 {
 			t.Errorf("%d follows, want 15", n)
@@ -306,6 +337,9 @@ func TestAddLimits(t *testing.T) {
 		}
 		if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM sources`); n != 200 {
 			t.Errorf("%d catalog rows, want still 200", n)
+		}
+		if out.Error.Message != msgCatalogFull {
+			t.Errorf("message = %q, want %q", out.Error.Message, msgCatalogFull)
 		}
 		// a channel already in the catalog can still be followed
 		ana.Do("DELETE", "/api/sources/1", nil, 204, nil)
@@ -333,6 +367,16 @@ func TestAddLimits(t *testing.T) {
 		app.AddChannel("one_more")
 		ana.Do("POST", "/api/sources", map[string]string{"handle": "one_more"}, 201, nil)
 	})
+	t.Run("a failed check still uses one of the 10 adds", func(t *testing.T) {
+		app, ana := newApp(t)
+		app.AddChannel("canal_ok")
+		for i := 1; i <= 10; i++ { // none of these channels has a public preview
+			ana.Do("POST", "/api/sources", map[string]string{"handle": fmt.Sprintf("sem_previa_%02d", i)}, 400, nil)
+		}
+		if got := ana.Status("POST", "/api/sources", map[string]string{"handle": "canal_ok"}); got != 429 {
+			t.Errorf("add after 10 failed checks: status %d, want 429", got)
+		}
+	})
 	t.Run("10 adds an hour per person", func(t *testing.T) {
 		app, ana := newApp(t)
 		bia := app.SecondUser()
@@ -347,6 +391,9 @@ func TestAddLimits(t *testing.T) {
 		var out errorBody
 		if got := ana.DoRaw("POST", "/api/sources", map[string]string{"handle": "canal_11"}, &out); got != 429 {
 			t.Fatalf("11th add: status %d, want 429", got)
+		}
+		if out.Error.Message != msgRateLimited {
+			t.Errorf("message = %q, want %q", out.Error.Message, msgRateLimited)
 		}
 		if n := app.ChannelChecks("canal_11"); n != 0 {
 			t.Errorf("the 11th channel was read %d times, want 0", n)
@@ -532,4 +579,47 @@ func TestAnInvitedAccountManagesItsOwnSources(t *testing.T) {
 	bia.Do("POST", "/api/sources", map[string]string{"handle": "achadinhos_br"}, 201, nil)
 	bia.Do("PUT", "/api/sources/1", map[string]bool{"enabled": false}, 200, nil)
 	bia.Do("DELETE", "/api/sources/1", nil, 204, nil)
+}
+
+// TestThirtyDayCountsAreEachPersons checks that what one person follows changes only their own "só desta fonte"
+// count, and the 30-day edge: a post seen exactly 30 days ago counts, one second older does not.
+func TestThirtyDayCountsAreEachPersons(t *testing.T) {
+	app, ana := newApp(t)
+	bia := app.SecondUser()
+	at := func(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
+	app.Exec(`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES
+		(1, 'a', 'one', 'https://a.example/1', ?), (2, 'b', 'edge', 'https://a.example/2', ?), (3, 'c', 'out', 'https://a.example/3', ?)`,
+		at(time.Hour), at(30*24*time.Hour), at(30*24*time.Hour+time.Second))
+	// deal 1: sources 1 and 3; deal 2: source 1 exactly 30 days ago; deal 3: source 1 one second too old
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at, seen_at) VALUES
+		(1, 1, 'p1', 'u', ?, ?), (1, 3, 'p2', 'u', ?, ?), (2, 1, 'p3', 'u', ?, ?), (3, 1, 'p4', 'u', ?, ?)`,
+		at(time.Hour), at(time.Hour), at(time.Hour), at(time.Hour),
+		at(30*24*time.Hour), at(30*24*time.Hour), at(30*24*time.Hour+time.Second), at(30*24*time.Hour+time.Second))
+	app.Exec(`DELETE FROM user_sources WHERE user_id = ? AND source_id = 3`, bia.User.ID)
+
+	exclusive := func(c *apitest.Client) int {
+		var out listBody
+		c.Do("GET", "/api/sources", nil, 200, &out)
+		first := out.Sources[0]
+		if first.Handle != "vrlofertas" {
+			t.Fatalf("first source = %s", first.Handle)
+		}
+		if first.Deals30d != 2 {
+			t.Errorf("deals_30d = %d, want 2: deal 3 is one second out of the window", first.Deals30d)
+		}
+		return first.Exclusive30d
+	}
+	if got := exclusive(ana); got != 1 { // both followers of source 3 and 1: deal 1 is shared, the edge deal is hers alone
+		t.Errorf("Ana exclusive = %d, want 1", got)
+	}
+	if got := exclusive(bia); got != 2 { // she does not follow source 3, so deal 1 is exclusive too
+		t.Errorf("Bia exclusive = %d, want 2", got)
+	}
+	app.Exec(`INSERT INTO user_sources (user_id, source_id) VALUES (?, 3)`, bia.User.ID)
+	if got := exclusive(bia); got != 1 {
+		t.Errorf("Bia exclusive after following source 3 = %d, want 1", got)
+	}
+	if got := exclusive(ana); got != 1 {
+		t.Errorf("Ana exclusive changed to %d when Bia followed another source, want 1", got)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"ofertas/internal/api/httpx"
 	src "ofertas/internal/source"
@@ -202,7 +203,13 @@ func badHandle(msg string) *httpx.APIError {
 // that says why it is not a public Telegram channel. It accepts "@canal", "canal", "t.me/canal", "https://t.me/canal"
 // and "https://t.me/s/canal" (and http, and a trailing slash); it never looks at anything but the text.
 func parseChannel(input string) (string, *httpx.APIError) {
-	s := strings.ToLower(strings.TrimSpace(input))
+	trimmed := strings.TrimSpace(input)
+	for _, c := range trimmed {
+		if c > unicode.MaxASCII { // a handle is ASCII; ToLower would turn the Kelvin sign into a plain k
+			return "", badHandle(handleMsg)
+		}
+	}
+	s := strings.ToLower(trimmed)
 	if strings.Contains(s, "wa.me") || strings.Contains(s, "whatsapp.com") {
 		return "", badHandle(whatsappMsg)
 	}
