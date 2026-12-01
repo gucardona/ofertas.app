@@ -301,3 +301,58 @@ func TestDecideErrors(t *testing.T) {
 		t.Errorf("undecide on a rules verdict: status %d, want 404", got)
 	}
 }
+
+// twoReaders makes Ana and Bia both match deal 1, which source 1 (followed by both) and a channel only Ana follows
+// posted. It returns their clients.
+func twoReaders(t *testing.T) (app *apitest.App, ana, bia *apitest.Client) {
+	t.Helper()
+	app, ana = newApp(t)
+	bia = app.SecondUser()
+	app.Exec(`INSERT INTO sources (id, kind, name, handle) VALUES (50, 'telegram', '@canal_da_ana', 'canal_da_ana')`)
+	app.Exec(`INSERT INTO user_sources (user_id, source_id) VALUES (?, 50)`, ana.User.ID)
+	app.Exec(`INSERT INTO topics (id, name, user_id) VALUES (1, 'TV Ana', ?), (2, 'TV Bia', ?)`, ana.User.ID, bia.User.ID)
+	app.Exec(`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (1, 'a', 'TV LG', 'https://a.example/1', ?)`,
+		httpx.Stamp(now.Add(-time.Hour)))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) VALUES
+		(1, 50, 'p1', 'u', ?), (1, 1, 'p2', 'u', ?)`, httpx.Stamp(now), httpx.Stamp(now))
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'yes', 'rules'), (1, 2, 'yes', 'rules')`)
+	return app, ana, bia
+}
+
+func TestListNamesOnlySourcesTheCallerFollows(t *testing.T) {
+	_, ana, bia := twoReaders(t)
+	var out listResponse
+	ana.Do("GET", "/api/deals", nil, 200, &out)
+	if want := []string{"@canal_da_ana", "VRL Melhores Promoções"}; !reflect.DeepEqual(out.Deals[0].Sources, want) {
+		t.Errorf("Ana sources = %v, want %v", out.Deals[0].Sources, want)
+	}
+	bia.Do("GET", "/api/deals", nil, 200, &out)
+	if want := []string{"VRL Melhores Promoções"}; !reflect.DeepEqual(out.Deals[0].Sources, want) {
+		t.Errorf("Bia sources = %v, want only %v", out.Deals[0].Sources, want)
+	}
+}
+
+func TestListNamesNothingWhenNoFollowedSourcePostedIt(t *testing.T) {
+	app, _, bia := twoReaders(t)
+	app.Exec(`DELETE FROM user_sources WHERE user_id = ? AND source_id = 1`, bia.User.ID)
+	var out listResponse
+	bia.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 1 || out.Deals[0].Sources == nil || len(out.Deals[0].Sources) != 0 {
+		t.Errorf("after unfollowing, deals = %+v, want the match kept with sources []", out.Deals)
+	}
+}
+
+func TestListKeepsMatchesAfterUnfollowAndSwitchOff(t *testing.T) {
+	app, _, bia := twoReaders(t)
+	var out listResponse
+	app.Exec(`UPDATE user_sources SET enabled = 0 WHERE user_id = ? AND source_id = 1`, bia.User.ID)
+	bia.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 1 || !reflect.DeepEqual(out.Deals[0].Sources, []string{"VRL Melhores Promoções"}) {
+		t.Errorf("after the switch is off: %+v, want the match, with its source still named (still followed)", out.Deals)
+	}
+	app.Exec(`DELETE FROM user_sources WHERE user_id = ? AND source_id = 1`, bia.User.ID)
+	bia.Do("GET", "/api/deals", nil, 200, &out)
+	if len(out.Deals) != 1 {
+		t.Errorf("after unfollowing: %d deals, want the existing match kept", len(out.Deals))
+	}
+}

@@ -479,3 +479,56 @@ func TestSendTestDigestUsesTheCallersMatches(t *testing.T) {
 		t.Errorf("Cid's test digest: to %q\n%s", got, e.mail.html[1])
 	}
 }
+
+// TestDigestNamesOnlySourcesTheReaderFollows checks that a digest never names a channel its reader does not follow,
+// even when it posted the deal first, and that a deal whose followed sources are all gone is listed with no source.
+func TestDigestNamesOnlySourcesTheReaderFollows(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "")
+	e.addSource(t, "vrlofertas")
+	e.addSource(t, "achadosdotb")
+	e.setFollow(t, bia, "achadosdotb", -1) // the channel only Ana follows posted the deal first
+	e.addDeal(t, "k1", "TV LG OLED C6", "achadosdotb", "2026-11-30T10:00:00Z")
+	exec(t, e.db, `INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at, seen_at)
+		VALUES (1, (SELECT id FROM sources WHERE handle = 'vrlofertas'), 'late', 'https://x/', '2026-11-30T11:00:00Z', '2026-11-30T11:00:00Z')`)
+	for _, topic := range []int64{e.addTopic(t, "TV Ana", false, false, 0, "oled"), e.addTopicFor(t, bia, "TV Bia", false, false, 0, "oled")} {
+		if err := e.Rematch(context.Background(), topic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := _now.Add(9 * time.Hour)
+	e.Now = func() time.Time { return now }
+	if err := e.digestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.html) != 2 {
+		t.Fatalf("%d digests, want one for each of the two people", len(e.mail.html))
+	}
+	secret := str(t, e.db, `SELECT name FROM sources WHERE handle = 'achadosdotb'`)
+	for i, to := range e.mail.tos {
+		switch to {
+		case "ana@example.com":
+			if !contains(e.mail.html[i], secret) {
+				t.Errorf("Ana's digest does not name %q, which she follows", secret)
+			}
+		case "bia@example.com":
+			if contains(e.mail.html[i], secret) || contains(e.mail.text[i], secret) {
+				t.Errorf("Bia's digest names %q, a channel she does not follow", secret)
+			}
+			if !contains(e.mail.html[i], "VRL") {
+				t.Errorf("Bia's digest does not name the source she follows:\n%s", e.mail.html[i])
+			}
+		}
+	}
+
+	// the test digest follows the same rule, and a deal with no followed poster is listed with no source name
+	e.mail.html, e.mail.tos = nil, nil
+	e.setFollow(t, bia, "vrlofertas", -1)
+	if err := e.SendTestDigest(context.Background(), bia); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.mail.html) != 1 || contains(e.mail.html[0], secret) || contains(e.mail.html[0], "via ") {
+		t.Errorf("test digest of someone who follows no poster must name no source:\n%v", e.mail.html)
+	}
+}
