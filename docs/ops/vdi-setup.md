@@ -94,7 +94,8 @@ What changes at the next deploy:
 
 - Migration `0007_ended_ttl.sql` runs on start. Before it, the server saves `ofertas.db.pre-v6.bak` next to the database.
 - It adds `users.ended_ttl_days` (3 for every account, existing ones included) and `deals.ended_checked_at`. From then on an ended deal leaves a person's list after their limit, which they change in Ajustes, "Ofertas encerradas".
-- Housekeeping now also deletes deals that ended more than 30 days ago, whatever their verdict, so the first run after the deploy removes any deal already ended for longer. The hourly end check looks at the last 30 days and takes the deals asked longest ago first.
+- Housekeeping now also deletes deals that ended more than 30 days ago, whatever their verdict, so the first run after the deploy removes any deal already ended for longer. The hourly end check looks at the last 30 days and takes the deals asked longest ago first. It now makes up to 50 Promobit page requests per round, about 1,200 a day at most.
+- **The first housekeeping run after the deploy deletes every deal that ended more than 30 days ago, together with every person's matches and decisions (hidden, confirmed, discarded) on it, with no way back except the `.pre-v6.bak` copy.**
 
 **Rollback.** The previous binary refuses a database at version 7. Stop the service, restore `ofertas.db.pre-v6.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0007_ended_ttl.sql` gives the manual way: `ALTER TABLE users DROP COLUMN ended_ttl_days; ALTER TABLE deals DROP COLUMN ended_checked_at; PRAGMA user_version = 6;`, then the previous release. Deals housekeeping already deleted do not come back, and the limits people chose are lost. Do not run any of this without checking first; it touches the production database.
 

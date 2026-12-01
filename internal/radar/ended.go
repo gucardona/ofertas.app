@@ -28,9 +28,9 @@ func (r *Radar) offerStatus(ctx context.Context, url string) (string, error) {
 
 // CheckEnded asks Promobit, one page at a time, whether the deals people can see ended: those with a Promobit
 // post and a "yes" or "maybe" match, first seen in the last 30 days and not ended yet, at most 50 per call, the ones
-// asked longest ago first (never asked first), so every deal gets its turn. Each page that answers gets
-// ended_checked_at, and a deal whose offer is FINISHED also gets ended_at. A failed page changes nothing and is
-// asked again next time.
+// asked longest ago first (never asked first), so every deal gets its turn. Each page asked gets
+// ended_checked_at, a failed fetch included (a removed offer must not stay first in line), and a deal whose offer is
+// FINISHED also gets ended_at. A fetch cut short by a cancelled ctx stamps nothing.
 func (r *Radar) CheckEnded(ctx context.Context) error {
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
@@ -75,11 +75,19 @@ func (r *Radar) CheckEnded(ctx context.Context) error {
 			return err
 		}
 		status, err := r.offerStatus(ctx, c.url)
+		stamp := now.Format(timeLayout)
 		if err != nil {
 			r.Log.Warn("check ended", "deal", c.id, "err", err)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Stamped like an answer, so an offer that is gone (404) goes to the back of the line instead of
+			// staying first forever.
+			if _, err := r.DB.ExecContext(ctx, `UPDATE deals SET ended_checked_at = ? WHERE id = ?`, stamp, c.id); err != nil {
+				return fmt.Errorf("radar: mark deal checked: %w", err)
+			}
 			continue
 		}
-		stamp := now.Format(timeLayout)
 		if status != endedFinished {
 			if _, err := r.DB.ExecContext(ctx, `UPDATE deals SET ended_checked_at = ? WHERE id = ?`, stamp, c.id); err != nil {
 				return fmt.Errorf("radar: mark deal checked: %w", err)

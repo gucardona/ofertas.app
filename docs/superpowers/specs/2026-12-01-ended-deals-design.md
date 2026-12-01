@@ -12,7 +12,7 @@ the 51st of a busy day is never asked about. Deals that came only from Telegram 
 ## Decisions
 
 - The time limit is **per person**, in Ajustes. It hides an ended deal from that person's list after N days; it never
-  deletes the shared row, which housekeeping removes 30 days after `first_seen_at` as before, ended or not. A "yes" match is
+  deletes the shared row, which housekeeping removes when `ended_at` is more than 30 days old, and, as before, when a deal with no "yes" match is more than 30 days past `first_seen_at`. A "yes" match is
   kept for no more than those 30 days once the deal has ended (see Housekeeping).
 - The end check is widened for Promobit only. Telegram-only deals stay unchecked; the manual "Encerrada" mark exists and the
   time limit covers them.
@@ -38,7 +38,7 @@ ALTER TABLE deals DROP COLUMN ended_checked_at; PRAGMA user_version = 6`.
   `ended_ttl_days` 0 to 30, any other value is a field error "Escolha entre 0 e 30 dias.").
 - **Check**: `CheckEnded` takes deals with a Promobit post, a "yes" or "maybe" match, not ended, first seen in the last
   30 days, ordered by `ended_checked_at` (NULL first, then oldest), at most 50 per call; each page asked sets
-  `ended_checked_at`, FINISHED also sets `ended_at`. A failed fetch does not touch `ended_checked_at`.
+  `ended_checked_at`, FINISHED also sets `ended_at`. A failed fetch (a removed offer answers 404) also sets `ended_checked_at`, so it goes to the back of the line instead of staying first and starving the rest; only a cancelled context stamps nothing.
   The interval stays as it is; with the new order every deal is asked in turn instead of the same newest 50.
 - **Housekeeping**: also deletes deals with `ended_at` older than 30 days (the matches go with them by cascade), whatever
   their verdict, so an ended "yes" does not stay forever.
@@ -46,8 +46,7 @@ ALTER TABLE deals DROP COLUMN ended_checked_at; PRAGMA user_version = 6`.
 ## Tests
 
 Two people with different limits see different lists of the same ended deal; limit 0 shows it; `review_count` follows the
-limit; the check rotates (51 deals, two rounds ask all of them, none twice before the others); a failed fetch is asked again
-next round; housekeeping deletes an ended "yes" after 30 days and keeps a running one; migration 0007 from a v6 database;
+limit; the check rotates (51 deals, two rounds ask all of them, none twice before the others); a failing deal does not starve a healthy one (50 failing plus 1 healthy, the healthy one is asked within two rounds); housekeeping deletes an ended "yes" after 30 days and keeps a running one; migration 0007 from a v6 database;
 Ajustes row (Vitest) and its field error.
 
 ## Out of scope

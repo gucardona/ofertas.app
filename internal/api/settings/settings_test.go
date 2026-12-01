@@ -127,6 +127,22 @@ func TestEndedTTLDays(t *testing.T) {
 	}
 }
 
+// TestEndedTTLDaysAcceptsTheEdges checks that 0 and 30, the ends of the range, are saved through PUT.
+func TestEndedTTLDaysAcceptsTheEdges(t *testing.T) {
+	_, ana := newApp(t, nil)
+	for _, days := range []int{30, 0} {
+		var out settingsBody
+		ana.Do("PUT", "/api/settings", map[string]any{"ended_ttl_days": days}, 200, &out)
+		if out.EndedTTLDays != days {
+			t.Errorf("PUT %d: answered %d", days, out.EndedTTLDays)
+		}
+		ana.Do("GET", "/api/settings", nil, 200, &out)
+		if out.EndedTTLDays != days {
+			t.Errorf("PUT %d: stored %d", days, out.EndedTTLDays)
+		}
+	}
+}
+
 // TestEndedTTLDaysValidation checks that a limit outside 0 to 30 is a field error and changes nothing.
 func TestEndedTTLDaysValidation(t *testing.T) {
 	_, ana := newApp(t, nil)
