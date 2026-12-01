@@ -233,6 +233,26 @@ func TestPendingServesOneOwnerPerPass(t *testing.T) {
 	}
 }
 
+func TestPendingSkipsTopicsWithoutAnOwner(t *testing.T) {
+	app := newApp(t, nil)
+	app.Exec(`INSERT INTO topics (id, name) VALUES (1, 'Sem dono')`)
+	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES (1, 'all', 'tv')`)
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, first_seen_at) VALUES (1, 'k', 'TV', 'Amazon', 'https://a.example/x', ?)`, at(time.Hour))
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by, created_at) VALUES (1, 1, 'maybe', 'rules', ?)`, at(time.Hour))
+
+	var out pendingBody
+	app.Internal(apitest.InternalToken, "GET", "/internal/pending", nil, &out)
+	if len(out.Pairs) != 0 || out.CallsToday != 0 {
+		t.Fatalf("a topic nobody owns was sent to the reviewer: %+v", out)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE review_issued_at IS NOT NULL`); n != 0 {
+		t.Fatalf("%d matches marked as issued, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM review_calls`); n != 0 {
+		t.Fatalf("review_calls changed")
+	}
+}
+
 func TestPendingStopsAtTheDailyCap(t *testing.T) {
 	app := newApp(t, func(c *config.Config) { c.ReviewDailyCap = 2 })
 	seed(app, 2)

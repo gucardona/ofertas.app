@@ -252,3 +252,25 @@ func TestSaveClearsManualDecisions(t *testing.T) {
 		t.Errorf("%d manual decisions kept after the topic changed, want 0", n)
 	}
 }
+
+func TestAPersonHasAtMostThirtyTopics(t *testing.T) {
+	app, ana := newApp(t)
+	bia := app.SecondUser()
+	app.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30)
+		INSERT INTO topics (name, user_id) SELECT 'tópico ' || i, ? FROM n`, ana.User.ID)
+
+	var out errorBody
+	if got := ana.DoRaw("POST", "/api/topics", map[string]any{"name": "Um a mais", "all": []string{"x"}}, &out); got != 409 {
+		t.Fatalf("31st topic: status %d, want 409", got)
+	}
+	if out.Error.Message != "Você já tem 30 tópicos. Apague um para criar outro." {
+		t.Errorf("message = %q", out.Error.Message)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM topics WHERE user_id = `+strconv.FormatInt(ana.User.ID, 10)); n != 30 {
+		t.Fatalf("%d topics, want 30", n)
+	}
+	// another person's topics do not count, and deleting one makes room
+	bia.Do("POST", "/api/topics", map[string]any{"name": "Da Bia", "all": []string{"x"}}, 201, nil)
+	ana.Do("DELETE", "/api/topics/1", nil, 204, nil)
+	ana.Do("POST", "/api/topics", map[string]any{"name": "Agora cabe", "all": []string{"x"}}, 201, nil)
+}

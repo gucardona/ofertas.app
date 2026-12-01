@@ -4,6 +4,7 @@ package topic
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -20,6 +21,9 @@ const (
 	maxTermLen = 60
 	// maxTerms is the most terms of one kind.
 	maxTerms = 30
+	// maxTopicsPerUser is the most topics one person may own, so a single account cannot use up the shared Claude
+	// review budget with topic text.
+	maxTopicsPerUser = 30
 )
 
 // Rematcher matches the recent deals against a topic after it was saved. *radar.Radar implements it.
@@ -143,10 +147,18 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var id int64
+	userID := httpx.UserIDFrom(r.Context())
 	err = h.InTx(r.Context(), func(tx *sql.Tx) error {
+		var owned int
+		if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM topics WHERE user_id = ?`, userID).Scan(&owned); err != nil {
+			return err
+		}
+		if owned >= maxTopicsPerUser {
+			return httpx.ErrConflict(fmt.Sprintf("Você já tem %d tópicos. Apague um para criar outro.", maxTopicsPerUser))
+		}
 		if err := tx.QueryRowContext(r.Context(),
 			`INSERT INTO topics (name, path, max_price_cents, urgent, paused, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now()), httpx.UserIDFrom(r.Context())).Scan(&id); err != nil {
+			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now()), userID).Scan(&id); err != nil {
 			return err
 		}
 		return saveTerms(r.Context(), tx, id, in)
