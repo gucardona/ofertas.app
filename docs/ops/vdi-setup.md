@@ -88,6 +88,16 @@ What changes at the next deploy:
 
 **Rollback.** The previous binary refuses a database at version 6. Stop the service, restore `ofertas.db.pre-v5.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0006_user_sources.sql` gives the manual way: `DROP TABLE user_sources; ALTER TABLE sources DROP COLUMN is_default; PRAGMA user_version = 5;`, then the previous release. The previous release reads `sources.enabled` again, which still holds the values from before the deploy, and it lists every channel in the catalog, the ones people added included. Do not run any of this without checking first; it touches the production database.
 
+## Deploying the ended-deals limit (migration 0007)
+
+What changes at the next deploy:
+
+- Migration `0007_ended_ttl.sql` runs on start. Before it, the server saves `ofertas.db.pre-v6.bak` next to the database.
+- It adds `users.ended_ttl_days` (3 for every account, existing ones included) and `deals.ended_checked_at`. From then on an ended deal leaves a person's list after their limit, which they change in Ajustes, "Ofertas encerradas".
+- Housekeeping now also deletes deals that ended more than 30 days ago, whatever their verdict, so the first run after the deploy removes any deal already ended for longer. The hourly end check looks at the last 30 days and takes the deals asked longest ago first.
+
+**Rollback.** The previous binary refuses a database at version 7. Stop the service, restore `ofertas.db.pre-v6.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0007_ended_ttl.sql` gives the manual way: `ALTER TABLE users DROP COLUMN ended_ttl_days; ALTER TABLE deals DROP COLUMN ended_checked_at; PRAGMA user_version = 6;`, then the previous release. Deals housekeeping already deleted do not come back, and the limits people chose are lost. Do not run any of this without checking first; it touches the production database.
+
 ## 3. systemd
 
 ```bash

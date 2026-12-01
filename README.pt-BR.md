@@ -19,7 +19,7 @@ A primeira versão está sendo construída a partir do [design da v1](docs/super
 
 As contas são só por convite. A primeira conta é a administradora. Toda outra conta é criada com um código de convite de uso único, que o mantenedor gera no servidor (`sudo ofertas-invite`); não existe código fixo, e nada no app cria convite.
 
-Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocultar, confirmar, descartar), o código de notificação (o tópico ntfy da própria pessoa, mostrado em Ajustes e substituível lá) e o resumo (endereço, hora, ligado ou desligado). Ninguém vê os dados de outra pessoa: pedir o id de outra pessoa dá 404.
+Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocultar, confirmar, descartar), o código de notificação (o tópico ntfy da própria pessoa, mostrado em Ajustes e substituível lá) o resumo (endereço, hora, ligado ou desligado) e por quanto tempo uma oferta encerrada fica na lista (1, 3, 7, 15 ou 30 dias, ou nunca escondida; 3 por padrão). Uma oferta encerrada some da lista da pessoa depois do limite dela e é apagada para todos 30 dias depois de encerrar. Ninguém vê os dados de outra pessoa: pedir o id de outra pessoa dá 404.
 
 Também por pessoa: as fontes. Cada pessoa segue os próprios canais (uma conta nova segue as cinco que já vêm), liga e desliga cada um e pode adicionar canais públicos do Telegram que mostram prévia na web (`t.me/s/<canal>`), até 15 canais seguidos. WhatsApp, grupos e conversas privadas não funcionam. Ninguém vê quais canais outra pessoa segue.
 
