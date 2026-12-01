@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -49,23 +50,70 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesTheFixedInviteCode(t *testing.T) {
-	// the reusable code is gone: starting with it set would leave a sign-up path the operator thinks is closed
-	for _, code := range []string{"open-sesame-42", "abc", "  spaces-only-around  "} {
-		_, err := Load(env(map[string]string{"OFERTAS_INVITE_CODE": code}))
-		if err == nil {
-			t.Errorf("OFERTAS_INVITE_CODE=%q should be refused", code)
-			continue
+func TestLoadIgnoresTheFixedInviteCode(t *testing.T) {
+	// the reusable code no longer exists: the app starts, flags it so main can warn, and never keeps the value
+	tests := []struct {
+		give string
+		want bool
+	}{
+		{"open-sesame-42", true},
+		{"  spaces-only-around  ", true},
+		{"   ", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		c, err := Load(env(map[string]string{"OFERTAS_INVITE_CODE": tt.give}))
+		if err != nil {
+			t.Fatalf("OFERTAS_INVITE_CODE=%q must not stop the app: %v", tt.give, err)
 		}
-		if !strings.Contains(err.Error(), "sudo ofertas-invite") || !strings.Contains(err.Error(), "OFERTAS_INVITE_CODE") {
-			t.Errorf("the error should name the variable and say to use sudo ofertas-invite: %v", err)
+		if c.InviteCodeIgnored != tt.want {
+			t.Errorf("OFERTAS_INVITE_CODE=%q: InviteCodeIgnored = %v, want %v", tt.give, c.InviteCodeIgnored, tt.want)
 		}
-		if strings.Contains(err.Error(), strings.TrimSpace(code)) {
-			t.Errorf("the error must not echo the code: %v", err)
+		if strings.Contains(fmt.Sprintf("%+v", c), strings.TrimSpace(tt.give)) && strings.TrimSpace(tt.give) != "" {
+			t.Errorf("the value must not be kept in the config: %+v", c)
 		}
 	}
-	if _, err := Load(env(map[string]string{"OFERTAS_INVITE_CODE": "   "})); err != nil {
-		t.Errorf("a blank value counts as unset: %v", err)
+}
+
+func TestLoadDigestTo(t *testing.T) {
+	smtp := map[string]string{"OFERTAS_SMTP_ADDR": "smtp.example.com:587", "OFERTAS_SMTP_USER": "u", "OFERTAS_SMTP_PASSWORD": "p"}
+	with := func(to string) map[string]string {
+		m := map[string]string{"OFERTAS_DIGEST_TO": to}
+		for k, v := range smtp {
+			m[k] = v
+		}
+		return m
+	}
+	long := strings.Repeat("a", 250) + "@example.com"
+	tests := []struct {
+		name    string
+		give    string
+		want    string
+		wantErr bool
+	}{
+		{"plain", "ana@example.com", "ana@example.com", false},
+		{"display name is dropped", "Ana <ana@example.com>", "ana@example.com", false},
+		{"padding", "  ana@example.com ", "ana@example.com", false},
+		{"not an address", "nao-e-email", "", true},
+		{"too long", long, "", true},
+		{"line break", "ana@example.com\r\nBcc: x@example.com", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(env(with(tt.give)))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if !strings.Contains(err.Error(), "OFERTAS_DIGEST_TO") || strings.Contains(err.Error(), "nao-e-email") {
+					t.Errorf("error should name the variable and not echo the value: %v", err)
+				}
+				return
+			}
+			if c.DigestTo != tt.want {
+				t.Errorf("DigestTo = %q, want %q", c.DigestTo, tt.want)
+			}
+		})
 	}
 }
 

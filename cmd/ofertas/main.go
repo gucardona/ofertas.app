@@ -52,8 +52,8 @@ func main() {
 	}
 }
 
-// newRadar builds the radar the API and the background jobs share. Pushes and the digest are off when ntfy or
-// SMTP are not configured; each account has its own push topic and digest address.
+// newRadar builds the radar the API and the background jobs share. The digest is off when SMTP is not configured;
+// each account has its own push topic and digest address.
 func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 	r := &radar.Radar{
 		DB:       d,
@@ -61,9 +61,7 @@ func newRadar(d *sql.DB, cfg config.Config, log *slog.Logger) *radar.Radar {
 		Cfg:      cfg,
 		Now:      time.Now,
 		Log:      log,
-	}
-	if cfg.NtfyServer != "" {
-		r.Ntfy = notify.Ntfy{Server: cfg.NtfyServer}
+		Ntfy:     notify.Ntfy{Server: cfg.NtfyServer},
 	}
 	if cfg.DigestEnabled() {
 		r.Mailer = notify.Mailer{Addr: cfg.SMTPAddr, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.DigestFrom}
@@ -112,6 +110,9 @@ func run(log *slog.Logger) error {
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
+	}
+	if cfg.InviteCodeIgnored {
+		log.Warn("OFERTAS_INVITE_CODE is ignored; make invites with sudo ofertas-invite")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

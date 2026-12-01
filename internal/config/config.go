@@ -38,9 +38,10 @@ type Config struct {
 	PollInterval time.Duration
 	// ReviewDailyCap is the most Claude review calls made in one local day.
 	ReviewDailyCap int
-	// NtfyServer is the ntfy server that receives the pushes.
+	// NtfyServer is the ntfy server that receives the pushes; https://ntfy.sh unless OFERTAS_NTFY_SERVER is set.
 	NtfyServer string
-	// NtfyTopic is the ntfy topic, which acts as a password; empty disables pushes.
+	// NtfyTopic is the push code (a ntfy topic, which acts as a password) copied once into the first account; empty
+	// copies nothing. Every other account gets its own random code at sign-up.
 	NtfyTopic string
 	// Collect reports whether the background jobs (fetching the sources and the digest) run.
 	Collect bool
@@ -54,6 +55,9 @@ type Config struct {
 	// DigestTo is the default recipient copied once into the first account (OFERTAS_DIGEST_TO); optional, and only
 	// valid together with the SMTP settings.
 	DigestTo string
+	// InviteCodeIgnored reports that OFERTAS_INVITE_CODE is set. The variable has no effect: invites are single-use
+	// codes made with `ofertas invite`. The value is never kept.
+	InviteCodeIgnored bool
 	// DigestFrom is the digest's sender, from OFERTAS_DIGEST_FROM; the SMTP user when that is not set. A sending
 	// service whose SMTP user is not an address (Resend's is "resend") needs it.
 	DigestFrom string
@@ -91,9 +95,8 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Dev, err = parseBool("OFERTAS_DEV", getenv, false); err != nil {
 		return Config{}, err
 	}
-	if strings.TrimSpace(getenv("OFERTAS_INVITE_CODE")) != "" {
-		return Config{}, fmt.Errorf("OFERTAS_INVITE_CODE is no longer supported: a fixed code can be reused by anyone who has it; remove it and make single-use codes with sudo ofertas-invite")
-	}
+	// a fixed invite code is gone; the value is never read into the config, only its presence is flagged
+	c.InviteCodeIgnored = strings.TrimSpace(getenv("OFERTAS_INVITE_CODE")) != ""
 	if err := checkLoopback(c.InternalAddr); err != nil {
 		return Config{}, err
 	}
@@ -116,6 +119,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.PublicURL, err = parsePublicURL(getenv("OFERTAS_PUBLIC_URL")); err != nil {
+		return Config{}, err
+	}
+	if c.DigestTo, err = parseDigestTo(c.DigestTo); err != nil {
 		return Config{}, err
 	}
 	if err := checkDigest(c); err != nil {
@@ -173,6 +179,25 @@ func parseDigestFrom(raw string, c Config) (string, error) {
 		return "", fmt.Errorf("invalid OFERTAS_DIGEST_FROM: %q is not an e-mail address", raw)
 	}
 	return raw, nil
+}
+
+// maxDigestTo is the longest e-mail address, in characters, that RFC 5321 allows.
+const maxDigestTo = 254
+
+// parseDigestTo validates OFERTAS_DIGEST_TO: empty, or one e-mail address on one line. It returns the bare address,
+// without a display name. The error never repeats the value.
+func parseDigestTo(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(raw, "\r\n") {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_TO: it is not an e-mail address")
+	}
+	addr, err := mail.ParseAddress(raw)
+	if err != nil || len(addr.Address) > maxDigestTo {
+		return "", fmt.Errorf("invalid OFERTAS_DIGEST_TO: it is not an e-mail address of at most %d characters", maxDigestTo)
+	}
+	return addr.Address, nil
 }
 
 // checkDigest requires the three SMTP settings to be all set or all empty, and OFERTAS_DIGEST_TO only with them.
