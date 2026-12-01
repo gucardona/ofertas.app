@@ -2,11 +2,17 @@
 
 Every lasting decision about ofertas.app, newest first, with a link to where it is argued. New decisions get a line here in the same PR that makes them. A decision that replaces an older one says so, and the older line stays.
 
+## 2026-12
+
+| Date | Decision | Where |
+|---|---|---|
+| 2026-12-01 | Sources are per person (migration `0006`). `sources` is the catalog; `user_sources` says who follows what and whether the switch is on. A channel is read once while at least one follower has it on, and a post is matched only against the topics of people who follow its source. A new account follows the five shipped sources. Anyone may add a public Telegram channel with a web preview: 10 new channels an hour and 15 followed per person, 200 in the catalog. This replaces the "sources are shared, invite nobody yet" rule of 2026-11-30. | [design](superpowers/specs/2026-11-30-multi-user-design.md), [plan](superpowers/plans/2026-12-01-user-sources.md), #25 |
+
 ## 2026-11
 
 | Date | Decision | Where |
 |---|---|---|
-| 2026-11-30 | Sources per person is planned as stage 2 (migration `0006`, `user_sources`). Until it is deployed, sources are shared by every account, so nobody besides Gustavo is invited. | [design](superpowers/specs/2026-11-30-multi-user-design.md) |
+| 2026-11-30 | Sources per person is planned as stage 2 (migration `0006`, `user_sources`). Until it is deployed, sources are shared by every account, so nobody besides Gustavo is invited. Replaced on 2026-12-01. | [design](superpowers/specs/2026-11-30-multi-user-design.md) |
 | 2026-11-30 | The batch sent to Claude holds the pairs of one owner, the one who has waited longest, so a broad topic cannot starve the others and a topic name only influences answers about its author's own pairs. | [design](superpowers/specs/2026-11-30-multi-user-design.md) |
 | 2026-11-30 | Claude keeps the Pro plan login for invited users. Anthropic's Consumer Terms (section 3, item 7) and the Claude Code legal page do not allow routing other people's requests through a plan login; Gustavo accepted that risk on his account. It replaces the "single-user app" condition of the decision below. The switch to an API key changes only `/etc/ofertas/review.env`. | `docs/security.md`, [design](superpowers/specs/2026-11-30-multi-user-design.md) |
 | 2026-11-30 | Invites stay on the VPS (`sudo ofertas-invite`), and every code is unique and single-use. The reusable `OFERTAS_INVITE_CODE` is removed and the server ignores it with a warning at start, so a leftover line cannot stop the app or the invite command. | [design](superpowers/specs/2026-11-30-multi-user-design.md), #25 |

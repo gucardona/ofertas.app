@@ -33,7 +33,22 @@ function SourceRow({ source: s, onOpen, onToggle }: { source: Source; onOpen: ()
     : <ListRow className={className} label={text} onClick={onOpen} chevron trailing={toggle} />;
 }
 
-/** The deal sources: switch each on or off, see how it is doing, add a Telegram channel. */
+/** The most channels one person follows; the backend enforces the same number. */
+const MAX_FOLLOWED = 15;
+
+/** The always-visible explanation of what the screen does and which channels work. */
+function HowItWorks() {
+  return (
+    <section className="muted lead" aria-labelledby="how-title">
+      <h2 id="how-title" className="meta">Como funciona</h2>
+      <p>Cada pessoa segue os próprios canais, e as ofertas deles só são comparadas com os tópicos de quem os segue.</p>
+      <p>O app lê cada canal uma vez só, para todo mundo que o segue.</p>
+      <p>Só funcionam canais públicos do Telegram com prévia na web (t.me/s/canal). WhatsApp e grupos não funcionam.</p>
+    </section>
+  );
+}
+
+/** The deal sources the person follows: switch each on or off, see how it is doing, follow or unfollow a Telegram channel. */
 export function Fontes() {
   const sources = useSources();
   const { run, error } = useAction();
@@ -52,6 +67,8 @@ export function Fontes() {
         <><div className="skeleton" /><div className="skeleton" style={{ width: "40%" }} /></>
       ) : (
         <div className="screen">
+          <HowItWorks />
+          <p className="meta">{sources.data.length} de {MAX_FOLLOWED} canais</p>
           <ListGroup>
             {sources.data.map((s) => <SourceRow key={s.id} source={s} onOpen={() => setOpen(s)} onToggle={(enabled) => void run(() => api.put(`/sources/${s.id}`, { enabled }))} />)}
             <ListRow label="Adicionar canal" icon={<Icon name="plus" />} onClick={() => setOpen("new")} />

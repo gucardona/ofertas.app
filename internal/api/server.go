@@ -69,7 +69,7 @@ func New(db *sql.DB, cfg config.Config, bus *events.Bus, log *slog.Logger, opts 
 		auth:     auth.New(env, httpx.NewRateLimiter(10, 15*time.Minute)),
 		deals:    deal.New(env),
 		topics:   topic.New(env, o.radar),
-		sources:  apisource.New(env, o.check),
+		sources:  apisource.New(env, o.check, o.radar),
 		settings: settings.New(env, o.radar.Ntfy, o.radar),
 		collect:  collect.New(env, o.radar),
 		internal: internalroutes.New(env, cfg.InternalToken, o.radar),

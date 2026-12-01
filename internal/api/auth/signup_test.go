@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -308,5 +309,62 @@ func TestOnlySignupWritesIsAdmin(t *testing.T) {
 		if got := write.MatchString(q); got != want {
 			t.Errorf("pattern on %q = %v, want %v", q, got, want)
 		}
+	}
+}
+
+// TestSignUpFollowsTheDefaultSources checks that the first account and an invited one each follow exactly the sources
+// flagged is_default, with the switch on, even when the first account has switched one off or followed another
+// channel, and that a sign-up that fails leaves no follows behind.
+func TestSignUpFollowsTheDefaultSources(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	followed := func(userID int64) int {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM user_sources us JOIN sources s ON s.id = us.source_id
+			WHERE us.user_id = `+strconv.FormatInt(userID, 10)+` AND us.enabled = 1 AND s.is_default = 1`)
+	}
+	total := func(userID int64) int {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM user_sources WHERE user_id = `+strconv.FormatInt(userID, 10))
+	}
+	if followed(ana.User.ID) != 5 || total(ana.User.ID) != 5 {
+		t.Fatalf("first account follows %d defaults of %d, want 5 of 5", followed(ana.User.ID), total(ana.User.ID))
+	}
+
+	app.Exec(`INSERT INTO sources (kind, name, handle) VALUES ('telegram', '@extra_canal', 'extra_canal')`)
+	app.Exec(`INSERT INTO user_sources (user_id, source_id) SELECT ?, id FROM sources WHERE handle = 'extra_canal'`, ana.User.ID)
+	app.Exec(`UPDATE user_sources SET enabled = 0 WHERE user_id = ? AND source_id = (SELECT id FROM sources WHERE handle = 'vrlofertas')`, ana.User.ID)
+	bia := app.SecondUser()
+	if followed(bia.User.ID) != 5 || total(bia.User.ID) != 5 {
+		t.Errorf("invited account follows %d defaults of %d, want 5 of 5 (not the extra channel)", followed(bia.User.ID), total(bia.User.ID))
+	}
+
+	before := apitest.CountRows(t, app, `SELECT COUNT(*) FROM user_sources`)
+	if status, _ := signUp(app, "ana@example.com", app.NewInvite()); status != 409 {
+		t.Fatalf("duplicate e-mail: status %d, want 409", status)
+	}
+	if after := apitest.CountRows(t, app, `SELECT COUNT(*) FROM user_sources`); after != before {
+		t.Errorf("a failed sign-up left %d follows behind", after-before)
+	}
+}
+
+// TestSignUpIsOneTransaction checks that when the follows of a new account cannot be written, no account, no follow and
+// no used invite remain.
+func TestSignUpIsOneTransaction(t *testing.T) {
+	app := apitest.New(t)
+	app.Register("Ana", "ana@example.com")
+	app.Exec(`CREATE TRIGGER no_follows BEFORE INSERT ON user_sources BEGIN SELECT RAISE(ABORT, 'follows are broken'); END`)
+	code := app.NewInvite()
+	status, _ := signUp(app, "bia@example.com", code)
+	if status != 500 {
+		t.Fatalf("status %d, want 500 when the follows fail", status)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users WHERE email = 'bia@example.com'`); n != 0 {
+		t.Errorf("%d user rows remain after the failed sign-up, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes WHERE used_by IS NOT NULL`); n != 0 {
+		t.Errorf("%d invites used by the failed sign-up, want 0", n)
+	}
+	app.Exec(`DROP TRIGGER no_follows`)
+	if status, _ := signUp(app, "bia@example.com", code); status != 201 {
+		t.Errorf("retry with the same invite: status %d, want 201", status)
 	}
 }

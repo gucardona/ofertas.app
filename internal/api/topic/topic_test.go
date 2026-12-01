@@ -169,6 +169,7 @@ func TestSaveRematchesRecentDeals(t *testing.T) {
 		(2, 'b', 'TV LG OLED C6 65', 'Amazon', 'https://a.example/2', 900000, ?),
 		(3, 'c', 'TV LG OLED C6 77', 'Amazon', 'https://a.example/3', 400000, ?)`,
 		at(time.Hour), at(time.Hour), at(30*24*time.Hour))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) SELECT id, 1, 'p' || id, 'u', 'x' FROM deals`) // posted by a source Ana follows
 
 	var created topicBody
 	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}, 201, &created)
@@ -193,6 +194,7 @@ func TestSaveResetsClaudeVerdicts(t *testing.T) {
 	app, ana := newApp(t)
 	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
 		(1, 'a', 'TV LG OLED C6 55', 'Amazon', 'https://a.example/1', NULL, ?)`, httpx.Stamp(now.Add(-time.Hour)))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) SELECT id, 1, 'p' || id, 'u', 'x' FROM deals`) // posted by a source Ana follows
 	var created topicBody
 	body := map[string]any{"name": "TV", "max_price_cents": 600000, "urgent": true, "all": []string{"oled", "c6"}}
 	ana.Do("POST", "/api/topics", body, 201, &created)
@@ -218,6 +220,7 @@ func TestDeleteTopicCascadesMatches(t *testing.T) {
 	app, ana := newApp(t)
 	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
 		(1, 'a', 'TV LG OLED C6 55', 'Amazon', 'https://a.example/1', 500000, ?)`, httpx.Stamp(now.Add(-time.Hour)))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) SELECT id, 1, 'p' || id, 'u', 'x' FROM deals`) // posted by a source Ana follows
 	var one, two topicBody
 	ana.Do("POST", "/api/topics", map[string]any{"name": "TV", "all": []string{"oled"}}, 201, &one)
 	ana.Do("POST", "/api/topics", map[string]any{"name": "LG", "all": []string{"lg"}}, 201, &two)

@@ -144,8 +144,9 @@ func (r *Radar) Loop(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// RunOnce fetches every enabled source once: each post is resolved, deduplicated and matched against the
-// topics, and the urgent matches are pushed. A failing source is recorded in its last_error and does not stop
+// RunOnce fetches every source that at least one person follows with the switch on, once each: each post is
+// resolved, deduplicated and matched against the topics of the people who follow its source with the switch on,
+// and the urgent matches are pushed. A failing source is recorded in its last_error and does not stop
 // the others. The returned error is for failures that stop the whole round, such as a cancelled context.
 func (r *Radar) RunOnce(ctx context.Context) error {
 	sources, err := r.loadSources(ctx)
@@ -156,15 +157,19 @@ func (r *Radar) RunOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var topics []topic
-	for _, t := range all {
-		if !t.paused {
-			topics = append(topics, t)
-		}
+	followers, err := r.loadFollowers(ctx)
+	if err != nil {
+		return err
 	}
 	for _, s := range sources {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		var topics []topic
+		for _, t := range all {
+			if !t.paused && followers[s.ID][t.owner] {
+				topics = append(topics, t)
+			}
 		}
 		r.runSource(ctx, s, topics)
 	}
@@ -185,10 +190,11 @@ func (r *Radar) changed() {
 	}
 }
 
-// loadSources returns the enabled sources, oldest first.
+// loadSources returns the sources at least one person follows with the switch on, oldest first.
 func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, kind, handle, last_post_id FROM sources WHERE enabled = 1 ORDER BY id`)
+		`SELECT id, kind, handle, last_post_id FROM sources
+		 WHERE EXISTS (SELECT 1 FROM user_sources us WHERE us.source_id = sources.id AND us.enabled = 1) ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load sources: %w", err)
 	}
@@ -203,6 +209,30 @@ func (r *Radar) loadSources(ctx context.Context) ([]SourceRow, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("radar: load sources: %w", err)
+	}
+	return out, nil
+}
+
+// loadFollowers returns, for each source id, the set of people who follow it with the switch on.
+func (r *Radar) loadFollowers(ctx context.Context) (map[int64]map[int64]bool, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT source_id, user_id FROM user_sources WHERE enabled = 1`)
+	if err != nil {
+		return nil, fmt.Errorf("radar: load followers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]map[int64]bool{}
+	for rows.Next() {
+		var sourceID, userID int64
+		if err := rows.Scan(&sourceID, &userID); err != nil {
+			return nil, fmt.Errorf("radar: scan follower: %w", err)
+		}
+		if out[sourceID] == nil {
+			out[sourceID] = map[int64]bool{}
+		}
+		out[sourceID][userID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("radar: load followers: %w", err)
 	}
 	return out, nil
 }

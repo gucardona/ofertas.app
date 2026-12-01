@@ -175,6 +175,11 @@ func (s *Handler) register(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
+		// a new account starts with the sources that ship, switched on
+		if _, err := tx.ExecContext(r.Context(),
+			`INSERT INTO user_sources (user_id, source_id) SELECT ?, id FROM sources WHERE is_default = 1`, userID); err != nil {
+			return err
+		}
 		if mode == modeCode {
 			return s.useInvite(r.Context(), tx, in.InviteCode, userID)
 		}

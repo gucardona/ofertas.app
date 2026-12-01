@@ -21,7 +21,9 @@ As contas são só por convite. A primeira conta é a administradora. Toda outra
 
 Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocultar, confirmar, descartar), o código de notificação (o tópico ntfy da própria pessoa, mostrado em Ajustes e substituível lá) e o resumo (endereço, hora, ligado ou desligado). Ninguém vê os dados de outra pessoa: pedir o id de outra pessoa dá 404.
 
-Compartilhado por todos: as fontes e a leitura delas, as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Fontes por pessoa está planejado e ainda não existe, então por enquanto toda conta lê as mesmas fontes, e só a administradora muda as fontes. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
+Também por pessoa: as fontes. Cada pessoa segue os próprios canais (uma conta nova segue as cinco que já vêm), liga e desliga cada um e pode adicionar canais públicos do Telegram que mostram prévia na web (`t.me/s/<canal>`), até 15 canais seguidos. WhatsApp, grupos e conversas privadas não funcionam. Ninguém vê quais canais outra pessoa segue.
+
+Compartilhado por todos: o catálogo de canais e a leitura deles (um canal seguido por várias pessoas é lido uma vez só), as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
 
 ## Stack
 

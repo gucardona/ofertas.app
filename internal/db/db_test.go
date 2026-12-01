@@ -107,8 +107,8 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 5 {
-		t.Errorf("user_version = %d, want latest %d (5)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 6 {
+		t.Errorf("user_version = %d, want latest %d (6)", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'image_url'`); n != 1 {
 		t.Error("deals.image_url missing on a new database")
@@ -531,8 +531,8 @@ func TestMigration0005MovesTheDigestAndClaimsTheTopics(t *testing.T) {
 				t.Fatalf("migrate: %v", err)
 			}
 			defer func() { _ = d.Close() }()
-			if v := count(t, d, `PRAGMA user_version`); v != 5 {
-				t.Errorf("user_version = %d, want 5", v)
+			if v := count(t, d, `PRAGMA user_version`); v != latestVersion() {
+				t.Errorf("user_version = %d, want %d", v, latestVersion())
 			}
 			if n := count(t, d, `SELECT COUNT(*) FROM users WHERE id = 3 AND is_admin = 1`) + count(t, d, `SELECT COUNT(*) FROM users WHERE id = 9 AND is_admin = 0`); n != 2 {
 				t.Error("the first account should be the only administrator")
@@ -580,8 +580,8 @@ func TestMigration0005OnAnEmptyDatabase(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	defer func() { _ = d.Close() }()
-	if v := count(t, d, `PRAGMA user_version`); v != 5 {
-		t.Errorf("user_version = %d, want 5", v)
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() {
+		t.Errorf("user_version = %d, want %d", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM users`); n != 0 {
 		t.Errorf("%d users, want none", n)
@@ -621,5 +621,211 @@ func TestTopicOwnerIsDeletedWithTheUser(t *testing.T) {
 	mustExec(t, d, `DELETE FROM users WHERE id = 1`)
 	if n := count(t, d, `SELECT COUNT(*) FROM topics`); n != 0 {
 		t.Fatalf("%d topics left, want 0", n)
+	}
+}
+
+// openAtV5 builds a database as production was before migration 0006: the shipped migrations 0002 to 0005 applied.
+func openAtV5(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	swapMigrations(t, _migrations[:4])
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 5 {
+		t.Fatalf("user_version = %d, want 5", v)
+	}
+	return d
+}
+
+// TestMigration0006EveryoneFollowsEverySource checks the per-person sources migration on a v5 database with two
+// accounts, a source switched off and a channel somebody added: each account follows every source with the switch
+// copied, the five shipped sources are flagged as defaults and the added one is not, and a copy of the v5 database
+// is saved.
+func TestMigration0006EveryoneFollowsEverySource(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV5(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h'), (9, 'Outra', 'o@x', 'h')`)
+	mustExec(t, d, `UPDATE sources SET enabled = 0 WHERE handle = 'escolhasegura'`)
+	mustExec(t, d, `INSERT INTO sources (kind, name, handle) VALUES ('telegram', '@achadinhos_br', 'achadinhos_br')`)
+	_ = d.Close()
+
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 6 {
+		t.Errorf("user_version = %d, want 6", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM user_sources`); n != 12 {
+		t.Errorf("%d follows, want 2 users x 6 sources = 12", n)
+	}
+	for _, user := range []int{3, 9} {
+		if n := count(t, d, `SELECT COUNT(*) FROM user_sources WHERE user_id = ? AND enabled = 0`, user); n != 1 {
+			t.Errorf("user %d: %d switched off, want 1", user, n)
+		}
+		if n := count(t, d, `SELECT COUNT(*) FROM user_sources us JOIN sources s ON s.id = us.source_id
+			WHERE us.user_id = ? AND s.handle = 'escolhasegura' AND us.enabled = 0`, user); n != 1 {
+			t.Errorf("user %d: the switched-off source was not copied as off", user)
+		}
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sources WHERE is_default = 1`); n != 5 {
+		t.Errorf("%d default sources, want the 5 shipped", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sources WHERE handle = 'achadinhos_br' AND is_default = 0`); n != 1 {
+		t.Error("an added channel must not be a default")
+	}
+	if _, err := os.Stat(path + ".pre-v5.bak"); err != nil {
+		t.Errorf("no copy of the v5 database: %v", err)
+	}
+}
+
+// TestFreshDatabaseHasDefaultSourcesAndNoFollows checks a new install: the seeded sources are the defaults, so the
+// first sign-up follows them, and nobody follows anything yet.
+func TestFreshDatabaseHasDefaultSourcesAndNoFollows(t *testing.T) {
+	d := openTemp(t)
+	if n := count(t, d, `SELECT COUNT(*) FROM sources WHERE is_default = 1`); n != 5 {
+		t.Errorf("%d default sources, want 5", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM user_sources`); n != 0 {
+		t.Errorf("%d follows on a new database, want 0", n)
+	}
+}
+
+// TestUserSourcesCascade checks that removing a person or a source removes the follows that point at it.
+func TestUserSourcesCascade(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (1, 'A', 'a@x', 'h'), (2, 'B', 'b@x', 'h')`)
+	mustExec(t, d, `INSERT INTO user_sources (user_id, source_id) VALUES (1, 1), (1, 2), (2, 1)`)
+	mustExec(t, d, `DELETE FROM users WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) FROM user_sources`); n != 1 {
+		t.Fatalf("%d follows after deleting a user, want 1", n)
+	}
+	mustExec(t, d, `DELETE FROM sources WHERE id = 1`)
+	if n := count(t, d, `SELECT COUNT(*) FROM user_sources`); n != 0 {
+		t.Fatalf("%d follows after deleting a source, want 0", n)
+	}
+}
+
+// rollbackSQL returns the statements the header of migration 0006 documents as the manual rollback.
+func rollbackSQL(t *testing.T) string {
+	t.Helper()
+	_, after, ok := strings.Cut(_migrations[len(_migrations)-1], "or run\n")
+	if !ok {
+		t.Fatal("the header of migration 0006 no longer documents the rollback SQL")
+	}
+	var out []string
+	for _, line := range strings.Split(after, "\n") {
+		rest, ok := strings.CutPrefix(line, "--   ")
+		if !ok {
+			break
+		}
+		out = append(out, rest)
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestMigration0006RollbackSQLWorks runs the rollback documented in the migration header on a migrated database: it
+// must succeed, put the version back to 5 and leave the sources, and the migration must apply again afterwards.
+func TestMigration0006RollbackSQLWorks(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV5(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sources := count(t, d, `SELECT COUNT(*) FROM sources`)
+	stmts := rollbackSQL(t)
+	if !strings.Contains(stmts, "DROP COLUMN is_default") || !strings.Contains(stmts, "user_version = 5") {
+		t.Fatalf("rollback SQL = %q", stmts)
+	}
+	if _, err := d.Exec(stmts); err != nil {
+		t.Fatalf("the documented rollback fails: %v", err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 5 {
+		t.Errorf("user_version = %d after the rollback, want 5", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'user_sources'`); n != 0 {
+		t.Error("user_sources still exists after the rollback")
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('sources') WHERE name = 'is_default'`); n != 0 {
+		t.Error("sources.is_default still exists after the rollback")
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sources`); n != sources {
+		t.Errorf("%d sources after the rollback, want %d", n, sources)
+	}
+	_ = d.Close()
+	d, err = Open(path)
+	if err != nil {
+		t.Fatalf("migrating again after the rollback: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 6 {
+		t.Errorf("user_version = %d after migrating again, want 6", v)
+	}
+}
+
+// TestMigration0006CopyIsTheV5Database checks what the copy taken before the migration holds, since restoring it is
+// the safe rollback: version 5, the old schema, the people, and nothing of the new table.
+func TestMigration0006CopyIsTheV5Database(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV5(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	_ = d.Close()
+	cp, err := sql.Open("sqlite", path+".pre-v5.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cp.Close() }()
+	if v := count(t, cp, `PRAGMA user_version`); v != 5 {
+		t.Errorf("copy user_version = %d, want 5", v)
+	}
+	if n := count(t, cp, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'user_sources'`); n != 0 {
+		t.Error("the copy already has user_sources")
+	}
+	if n := count(t, cp, `SELECT COUNT(*) FROM pragma_table_info('sources') WHERE name = 'is_default'`); n != 0 {
+		t.Error("the copy already has sources.is_default")
+	}
+	if n := count(t, cp, `SELECT COUNT(*) FROM users`); n != 1 {
+		t.Errorf("copy has %d users, want 1", n)
+	}
+}
+
+// TestMigration0006WithNoUsers checks a v5 database nobody signed up in, with a source switched off: nothing is
+// followed, the shipped sources are the defaults, and the switched-off source stays in the catalog.
+func TestMigration0006WithNoUsers(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV5(t, path)
+	mustExec(t, d, `UPDATE sources SET enabled = 0 WHERE handle = 'promobit'`)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if n := count(t, d, `SELECT COUNT(*) FROM user_sources`); n != 0 {
+		t.Errorf("%d follows with no users, want 0", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM sources WHERE is_default = 1`); n != 5 {
+		t.Errorf("%d defaults, want 5", n)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 6 {
+		t.Errorf("user_version = %d, want 6", v)
 	}
 }

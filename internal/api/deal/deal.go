@@ -52,7 +52,8 @@ type dealDTO struct {
 	Hidden  bool     `json:"hidden"`
 }
 
-// list returns the matches of the caller's topics of one status, newest deal first, at most 200. Hidden matches are left out unless
+// list returns the matches of the caller's topics of one status, newest deal first, at most 200. A deal names only
+// the sources the caller follows, switched on or off, so nobody learns which other channels exist. Hidden matches are left out unless
 // hidden=1. The review list and review_count leave out paused topics. review_count is how many matches wait for Claude (not hidden), for the same topic filter.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
@@ -84,6 +85,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		        COALESCE(d.coupon, ''), d.first_seen_at, d.ended_at,
 		        COALESCE((SELECT group_concat(name, char(31)) FROM (
 		          SELECT DISTINCT s.name AS name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		          JOIN user_sources us ON us.source_id = p.source_id AND us.user_id = ?
 		          WHERE p.deal_id = d.id ORDER BY s.name)), ''),
 		        t.id, t.name, m.hidden_at IS NOT NULL
 		 FROM matches m
@@ -92,7 +94,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		 WHERE m.verdict = ? AND (? = 0 OR m.topic_id = ?) AND (? = 1 OR m.hidden_at IS NULL)
 		   AND (m.verdict = 'yes' OR t.paused = 0) AND t.user_id = ?
 		 ORDER BY d.first_seen_at DESC, d.id DESC, t.id LIMIT ?`,
-		verdict, topicID, topicID, withHidden, userID, listLimit)
+		userID, verdict, topicID, topicID, withHidden, userID, listLimit)
 	if err != nil {
 		return err
 	}

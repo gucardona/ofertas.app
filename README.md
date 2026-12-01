@@ -21,7 +21,9 @@ Accounts are by invitation only. The first account is the administrator. Every o
 
 Per person: topics and their matches, the decisions on them (hidden, confirmed, discarded), the push code (the person's own ntfy topic, shown in Ajustes and replaceable there) and the digest (address, hour, on or off). Nobody sees another person's data: asking for another person's id gives 404.
 
-Shared by everyone: the sources and their fetching, the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. Sources per person is planned and not built yet, so every account reads the same sources for now, and only the administrator can change them. On a fresh install the first person to sign up becomes the administrator, so create that account right after the first deploy.
+Also per person: the sources. Each person follows their own channels (a new account follows the five that ship), switches them on and off and can add public Telegram channels that show a preview on the web (`t.me/s/<channel>`), up to 15 followed channels. WhatsApp, groups and private chats do not work. Nobody sees which channels another person follows.
+
+Shared by everyone: the catalog of channels and their fetching (a channel followed by several people is read once), the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. On a fresh install the first person to sign up becomes the administrator, so create that account right after the first deploy.
 
 ## Stack
 

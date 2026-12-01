@@ -143,12 +143,14 @@ func (p *Pushes) Fail(err error) {
 type channels struct {
 	mu    sync.Mutex
 	known map[string]bool
+	calls map[string]int
 }
 
-// check accepts only the handles added with AddChannel, so no test reaches t.me.
+// check accepts only the handles added with AddChannel, so no test reaches t.me. It counts the calls per handle.
 func (c *channels) check(_ context.Context, handle string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.calls[handle]++
 	if !c.known[handle] {
 		return errors.New("no public preview")
 	}
@@ -173,7 +175,7 @@ func NewWith(t *testing.T, tweak func(*config.Config)) *App {
 	}
 	bus := events.New()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	a := &App{t: t, pushes: &Pushes{}, mails: &Mails{}, channels: &channels{known: map[string]bool{}}}
+	a := &App{t: t, pushes: &Pushes{}, mails: &Mails{}, channels: &channels{known: map[string]bool{}, calls: map[string]int{}}}
 	r := &radar.Radar{DB: d, Cfg: cfg, Log: log, Now: func() time.Time { return a.s.Now() }}
 	if cfg.NtfyServer != "" { // like main: no server, no pushes
 		r.Ntfy = a.pushes
@@ -204,6 +206,13 @@ func (a *App) AddChannel(handle string) {
 	a.channels.mu.Lock()
 	defer a.channels.mu.Unlock()
 	a.channels.known[handle] = true
+}
+
+// ChannelChecks returns how many times the app asked the fake channel check about the Telegram handle.
+func (a *App) ChannelChecks(handle string) int {
+	a.channels.mu.Lock()
+	defer a.channels.mu.Unlock()
+	return a.channels.calls[handle]
 }
 
 // Exec runs a statement on the app's database, for the rows a test needs to start from.

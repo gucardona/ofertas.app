@@ -258,7 +258,8 @@ func (r *Radar) digestUser(ctx context.Context, u digestUser, now, local time.Ti
 }
 
 // digestData collects the user's "yes" matches not yet in a digest, grouped by topic, and the (deal, topic) pairs
-// they came from.
+// they came from. A deal names the first source the user follows that posted it (switched on or off), and no source
+// when none of the sources they follow did, so a digest never shows another person's channel.
 func (r *Radar) digestData(ctx context.Context, userID int64, now time.Time) (notify.DigestData, [][2]int64, error) {
 	var data notify.DigestData
 	if r.Cfg.PublicURL != "" {
@@ -268,6 +269,7 @@ func (r *Radar) digestData(ctx context.Context, userID int64, now time.Time) (no
 		`SELECT m.deal_id, m.topic_id, t.name, d.title, d.store, d.url, COALESCE(d.price_cents, 0),
 		        COALESCE(d.old_price_cents, 0), COALESCE(d.coupon, ''), COALESCE(d.image_url, ''),
 		        COALESCE((SELECT s.name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		                  JOIN user_sources us ON us.source_id = p.source_id AND us.user_id = ?
 		                  WHERE p.deal_id = d.id ORDER BY p.id LIMIT 1), '')
 		 FROM matches m
 		 JOIN deals d ON d.id = m.deal_id
@@ -276,7 +278,7 @@ func (r *Radar) digestData(ctx context.Context, userID int64, now time.Time) (no
 		   AND t.user_id = ? AND t.paused = 0 AND d.first_seen_at >= ?
 		   AND d.ended_at IS NULL
 		 ORDER BY t.name, t.id, d.first_seen_at DESC, d.id DESC`,
-		userID, now.Add(-digestWindow).Format(timeLayout))
+		userID, userID, now.Add(-digestWindow).Format(timeLayout))
 	if err != nil {
 		return data, nil, fmt.Errorf("load digest: %w", err)
 	}
@@ -343,12 +345,13 @@ func (r *Radar) SendTestDigest(ctx context.Context, userID int64) error {
 		`SELECT t.name, d.title, d.store, d.url, COALESCE(d.price_cents, 0), COALESCE(d.old_price_cents, 0),
 		        COALESCE(d.coupon, ''), COALESCE(d.image_url, ''),
 		        COALESCE((SELECT s.name FROM deal_posts p JOIN sources s ON s.id = p.source_id
+		                  JOIN user_sources us ON us.source_id = p.source_id AND us.user_id = ?
 		                  WHERE p.deal_id = d.id ORDER BY p.id LIMIT 1), '')
 		 FROM matches m
 		 JOIN deals d ON d.id = m.deal_id
 		 JOIN topics t ON t.id = m.topic_id
 		 WHERE m.verdict = 'yes' AND m.hidden_at IS NULL AND t.user_id = ? AND t.paused = 0 AND d.ended_at IS NULL
-		 ORDER BY d.first_seen_at DESC, d.id DESC LIMIT ?`, userID, testDigestLimit)
+		 ORDER BY d.first_seen_at DESC, d.id DESC LIMIT ?`, userID, userID, testDigestLimit)
 	if err != nil {
 		return fmt.Errorf("radar: load test digest: %w", err)
 	}
