@@ -107,8 +107,8 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 6 {
-		t.Errorf("user_version = %d, want latest %d (6)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 7 {
+		t.Errorf("user_version = %d, want latest %d (7)", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'image_url'`); n != 1 {
 		t.Error("deals.image_url missing on a new database")
@@ -651,7 +651,7 @@ func TestMigration0006EveryoneFollowsEverySource(t *testing.T) {
 	mustExec(t, d, `INSERT INTO sources (kind, name, handle) VALUES ('telegram', '@achadinhos_br', 'achadinhos_br')`)
 	_ = d.Close()
 
-	_migrations = shipped
+	_migrations = shipped[:5]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -736,7 +736,7 @@ func TestMigration0006RollbackSQLWorks(t *testing.T) {
 	d := openAtV5(t, path)
 	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
 	_ = d.Close()
-	_migrations = shipped
+	_migrations = shipped[:5]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -780,7 +780,7 @@ func TestMigration0006CopyIsTheV5Database(t *testing.T) {
 	d := openAtV5(t, path)
 	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
 	_ = d.Close()
-	_migrations = shipped
+	_migrations = shipped[:5]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -813,7 +813,7 @@ func TestMigration0006WithNoUsers(t *testing.T) {
 	d := openAtV5(t, path)
 	mustExec(t, d, `UPDATE sources SET enabled = 0 WHERE handle = 'promobit'`)
 	_ = d.Close()
-	_migrations = shipped
+	_migrations = shipped[:5]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -827,5 +827,107 @@ func TestMigration0006WithNoUsers(t *testing.T) {
 	}
 	if v := count(t, d, `PRAGMA user_version`); v != 6 {
 		t.Errorf("user_version = %d, want 6", v)
+	}
+}
+
+// openAtV6 builds a database as production was before migration 0007: the shipped migrations 0002 to 0006 applied.
+func openAtV6(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	swapMigrations(t, _migrations[:5])
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 6 {
+		t.Fatalf("user_version = %d, want 6", v)
+	}
+	return d
+}
+
+// TestMigration0007EndedTTL checks the ended-deals migration on a v6 database: every account gets the 3-day limit,
+// deals have no check time, a limit outside 0 to 30 is refused, and a copy of the v6 database is saved.
+func TestMigration0007EndedTTL(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV6(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h'), (9, 'Outra', 'o@x', 'h')`)
+	mustExec(t, d, `INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (1, 'k', 'TV', 'https://x/1', '2026-11-30T10:00:00Z')`)
+	_ = d.Close()
+
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 7 {
+		t.Errorf("user_version = %d, want 7", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM users WHERE ended_ttl_days = 3`); n != 2 {
+		t.Errorf("%d accounts with the default limit, want 2", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM deals WHERE ended_checked_at IS NULL`); n != 1 {
+		t.Errorf("%d deals with no check time, want the 1 existing deal", n)
+	}
+	for _, bad := range []int{-1, 31} {
+		if _, err := d.Exec(`UPDATE users SET ended_ttl_days = ? WHERE id = 3`, bad); err == nil {
+			t.Errorf("ended_ttl_days = %d was accepted", bad)
+		}
+	}
+	for _, ok := range []int{0, 30} {
+		if _, err := d.Exec(`UPDATE users SET ended_ttl_days = ? WHERE id = 3`, ok); err != nil {
+			t.Errorf("ended_ttl_days = %d refused: %v", ok, err)
+		}
+	}
+	cp, err := sql.Open("sqlite", path+".pre-v6.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cp.Close() }()
+	if v := count(t, cp, `PRAGMA user_version`); v != 6 {
+		t.Errorf("copy user_version = %d, want 6", v)
+	}
+	if n := count(t, cp, `SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'ended_ttl_days'`); n != 0 {
+		t.Error("the copy already has users.ended_ttl_days")
+	}
+}
+
+// TestMigration0007RollbackSQLWorks runs the rollback documented in the header of migration 0007: it must succeed,
+// put the version back to 6 and drop both columns, and the migration must apply again afterwards.
+func TestMigration0007RollbackSQLWorks(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV6(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	stmts := rollbackSQL(t)
+	if !strings.Contains(stmts, "DROP COLUMN ended_ttl_days") || !strings.Contains(stmts, "user_version = 6") {
+		t.Fatalf("rollback SQL = %q", stmts)
+	}
+	if _, err := d.Exec(stmts); err != nil {
+		t.Fatalf("the documented rollback fails: %v", err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 6 {
+		t.Errorf("user_version = %d after the rollback, want 6", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'ended_ttl_days'`); n != 0 {
+		t.Error("users.ended_ttl_days still exists after the rollback")
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'ended_checked_at'`); n != 0 {
+		t.Error("deals.ended_checked_at still exists after the rollback")
+	}
+	_ = d.Close()
+	d, err = Open(path)
+	if err != nil {
+		t.Fatalf("migrating again after the rollback: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 7 {
+		t.Errorf("user_version = %d after migrating again, want 7", v)
 	}
 }
