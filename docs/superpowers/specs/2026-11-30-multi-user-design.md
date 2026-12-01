@@ -163,7 +163,7 @@ A code is 12 characters of a 30-symbol alphabet (about 59 bits), stored only as 
 **primary key**, so two invites can never be the same. `CreateInvite` retries with a new code if an insert ever collides.
 A code is consumed by one atomic `UPDATE … WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?`, so a code makes
 exactly one account even under concurrent sign-ups (tested with two at once). `OFERTAS_INVITE_CODE`, a fixed code that
-anyone holding it could reuse, is **removed**: config refuses to start with it and says to use `sudo ofertas-invite`.
+anyone holding it could reuse, is **removed**: config ignores it, logs one warning and says to use `sudo ofertas-invite`.
 Invites are still made only on the VPS, never inside the app, and an invited account is never an administrator.
 
 ## Claude

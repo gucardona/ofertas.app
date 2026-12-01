@@ -21,7 +21,7 @@ Accounts are by invitation only. The first account is the administrator. Every o
 
 Per person: topics and their matches, the decisions on them (hidden, confirmed, discarded), the push code (the person's own ntfy topic, shown in Ajustes and replaceable there) and the digest (address, hour, on or off). Nobody sees another person's data: asking for another person's id gives 404.
 
-Shared by everyone: the sources and their fetching, the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. Sources per person is planned and not built yet, so every account reads the same sources for now.
+Shared by everyone: the sources and their fetching, the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. Sources per person is planned and not built yet, so every account reads the same sources for now, and only the administrator can change them. On a fresh install the first person to sign up becomes the administrator, so create that account right after the first deploy.
 
 ## Stack
 
@@ -74,12 +74,12 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_COLLECT` | `true` | `false` turns the background jobs off (no fetching, no pushes, no digest). Used by the end-to-end tests |
 | `OFERTAS_PUBLIC_URL` | empty | the public address of the app, such as `https://ofertas.example`. Used for the "Abrir no app" button of the pushes and the footer of the digest. Empty leaves those links out |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | ntfy server that receives the pushes. Must be an `https` URL |
-| `OFERTAS_NTFY_TOPIC` | empty | optional: the push code given to the first account, once, at start. At least 32 characters, random: it works as a password. Every other account gets its own random code at sign-up, and each person can replace theirs in Ajustes. Pushes need no setting beyond `OFERTAS_NTFY_SERVER`, which has a default; an account with no code gets none |
+| `OFERTAS_NTFY_TOPIC` | empty | optional, for an upgrade: the push code given to the first account, once, at start, only when that account already exists. On a fresh install sign-up gives the first account a random code instead, so this changes nothing. At least 32 characters, random: it works as a password. Every other account gets its own random code at sign-up, and each person can replace theirs in Ajustes. Pushes need no setting beyond `OFERTAS_NTFY_SERVER`, which has a default; an account with no code gets none |
 | `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS. The three `OFERTAS_SMTP_*` settings are all set or all empty. The digest is on when all three are set and off when they are empty; each person then chooses address, hour and switch in Ajustes |
 | `OFERTAS_SMTP_USER` | empty | SMTP user, which is also the sender |
 | `OFERTAS_SMTP_PASSWORD` | empty | SMTP password (an app password of a mailbox made only for this app) |
-| `OFERTAS_DIGEST_TO` | empty | optional: the default digest address of the first account only, copied once at start. Everyone else starts with their account e-mail, and each person can change theirs in Ajustes. Only valid with the `OFERTAS_SMTP_*` settings |
-| `OFERTAS_INVITE_CODE` | removed | a fixed code anyone could reuse. The server refuses to start while it is set; use `sudo ofertas-invite` |
+| `OFERTAS_DIGEST_TO` | empty | optional: the default digest address of the first account only, copied once at start. Everyone else starts with their account e-mail, and each person can change theirs in Ajustes. Only valid with the `OFERTAS_SMTP_*` settings, and one e-mail address of at most 254 characters |
+| `OFERTAS_INVITE_CODE` | removed | a fixed code anyone could reuse. Ignored, remove it: the server logs a warning at start and the variable opens nothing; use `sudo ofertas-invite` |
 | `OFERTAS_DIGEST_FROM` | the SMTP user | sender of the digest, such as `Ofertas <ofertas@example.com>`. Needed when the SMTP user is not an address (Resend's is `resend`) |
 
 ## Tests

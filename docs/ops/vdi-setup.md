@@ -49,9 +49,11 @@ The script only reads the service configuration and runs the program of the runn
 
 It prints a single line, for example `Código: K3J9-XQ2M-7PRT (vale até 15/11/2026 às 14:30, uso único)`. The code works for **one** sign-up and expires at the time shown; while there is a valid code, the sign-in screen shows the "Código de convite" (Invite code) field (uppercase, lowercase, spaces and dashes do not matter). There is no need to restart the service, and the code is not stored anywhere (the database keeps only a hash). Codes used or expired for more than 7 days are deleted automatically.
 
-`OFERTAS_INVITE_CODE` (a fixed code anyone holding it could reuse) is no longer accepted: the service refuses to start while the line is in the file, so **remove it** before deploying this version and use `sudo ofertas-invite` instead.
+`OFERTAS_INVITE_CODE` (a fixed code anyone holding it could reuse) is ignored: the service starts, logs one warning (`OFERTAS_INVITE_CODE is ignored; make invites with sudo ofertas-invite`) and the variable opens nothing. **Remove the line** from the file and use `sudo ofertas-invite` instead.
 
-**Before inviting anyone:** do not invite anyone until per-person sources (stage 2) are deployed. Until then a new account shares the sources, and so shares the first account's list.
+**Before inviting anyone:** do not invite anyone until per-person sources (stage 2) are deployed. Until then a new account shares the sources, and so shares the first account's list. Only the administrator can change the sources in the meantime; everyone can read them.
+
+**First deploy on an empty database.** The first visitor who signs up becomes the administrator, so open the app and create the account right after the first deploy. At the next start the service copies `OFERTAS_DIGEST_TO` into that account. Sign-up gives that account a random push code of its own; `OFERTAS_NTFY_TOPIC` reaches only an account that already exists (the upgrade path), so on a fresh install it changes nothing. The digest is on by default and goes to the sign-up address, which is not verified.
 
 **How an invited person gets their push code.** Sign-up creates a random push code for each account. The person opens Ajustes, "Notificações no celular", and follows the steps there: install the ntfy app, add the server and the code. "Gerar novo código" replaces it. The code is shown only to its owner; do not ask for it or paste it anywhere.
 
@@ -71,7 +73,7 @@ What changes at the next deploy:
 - Migration `0005_users.sql` runs on start. Before it, the server saves `ofertas.db.pre-v4.bak` next to the database.
 - The existing account becomes the administrator. It keeps every topic, and its digest switch, hour and last-sent date move from the settings table to its own row.
 - At start, `OFERTAS_NTFY_TOPIC` and `OFERTAS_DIGEST_TO` are copied once into that account (only into empty fields). After that the account's own values in Ajustes win, and the two variables can stay in the file or be removed.
-- `OFERTAS_INVITE_CODE` must not be set: the server refuses to start with it. Remove the line from `/etc/ofertas/production.env` before the deploy.
+- `OFERTAS_INVITE_CODE` is ignored (one warning in the log at start). Remove the line from `/etc/ofertas/production.env`; it opens nothing.
 - The digest is on when the three `OFERTAS_SMTP_*` settings are set.
 
 **Rollback caveat.** The previous binary refuses a database whose version is newer than it knows, so it cannot run on version 5. Rolling back the release is not enough: stop the service, restore `ofertas.db.pre-v4.bak` over the database and deploy the previous release. Everything written after the deploy is lost. The header of `0005_users.sql` also lists a manual rollback for a database with no other accounts. Do not run any of this without checking first; it touches the production database.

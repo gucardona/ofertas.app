@@ -21,7 +21,7 @@ As contas são só por convite. A primeira conta é a administradora. Toda outra
 
 Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocultar, confirmar, descartar), o código de notificação (o tópico ntfy da própria pessoa, mostrado em Ajustes e substituível lá) e o resumo (endereço, hora, ligado ou desligado). Ninguém vê os dados de outra pessoa: pedir o id de outra pessoa dá 404.
 
-Compartilhado por todos: as fontes e a leitura delas, as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Fontes por pessoa está planejado e ainda não existe, então por enquanto toda conta lê as mesmas fontes.
+Compartilhado por todos: as fontes e a leitura delas, as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Fontes por pessoa está planejado e ainda não existe, então por enquanto toda conta lê as mesmas fontes, e só a administradora muda as fontes. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
 
 ## Stack
 
@@ -74,12 +74,12 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_COLLECT` | `true` | `false` desliga as tarefas de fundo (sem ler fontes, sem notificações, sem resumo). Usado nos testes de ponta a ponta |
 | `OFERTAS_PUBLIC_URL` | vazio | o endereço público do app, como `https://ofertas.example`. Vai no botão "Abrir no app" das notificações e no rodapé do resumo. Vazio deixa esses links de fora |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | servidor ntfy que recebe os pushes. Precisa ser uma URL `https` |
-| `OFERTAS_NTFY_TOPIC` | vazio | opcional: o código de notificação dado à primeira conta, uma vez, na partida. No mínimo 32 caracteres, aleatório: funciona como senha. Toda outra conta recebe um código aleatório próprio no cadastro, e cada pessoa pode trocar o seu em Ajustes. Os pushes não pedem outra variável além de `OFERTAS_NTFY_SERVER`, que tem um padrão; uma conta sem código não recebe nenhum |
+| `OFERTAS_NTFY_TOPIC` | vazio | opcional, para atualização: o código de notificação dado à primeira conta, uma vez, na partida, só quando essa conta já existe. Numa instalação nova o cadastro dá à primeira conta um código aleatório, então a variável não muda nada. No mínimo 32 caracteres, aleatório: funciona como senha. Toda outra conta recebe um código aleatório próprio no cadastro, e cada pessoa pode trocar o seu em Ajustes. Os pushes não pedem outra variável além de `OFERTAS_NTFY_SERVER`, que tem um padrão; uma conta sem código não recebe nenhum |
 | `OFERTAS_SMTP_ADDR` | vazio | servidor SMTP do resumo, `host:porta`, com STARTTLS. As três variáveis `OFERTAS_SMTP_*` ficam todas preenchidas ou todas vazias. O resumo fica ligado quando as três estão preenchidas e desligado quando estão vazias; cada pessoa escolhe então endereço, hora e chave em Ajustes |
 | `OFERTAS_SMTP_USER` | vazio | usuário SMTP, que também é o remetente |
 | `OFERTAS_SMTP_PASSWORD` | vazio | senha SMTP (uma senha de app de uma caixa criada só para este app) |
-| `OFERTAS_DIGEST_TO` | vazio | opcional: o endereço padrão do resumo só da primeira conta, copiado uma vez na partida. As outras começam com o e-mail da conta, e cada pessoa pode mudar o seu em Ajustes. Só vale junto com as variáveis `OFERTAS_SMTP_*` |
-| `OFERTAS_INVITE_CODE` | removida | um código fixo que qualquer pessoa poderia reusar. O servidor se recusa a iniciar com ela definida; use `sudo ofertas-invite` |
+| `OFERTAS_DIGEST_TO` | vazio | opcional: o endereço padrão do resumo só da primeira conta, copiado uma vez na partida. As outras começam com o e-mail da conta, e cada pessoa pode mudar o seu em Ajustes. Só vale junto com as variáveis `OFERTAS_SMTP_*`, e é um endereço de e-mail de até 254 caracteres |
+| `OFERTAS_INVITE_CODE` | removida | um código fixo que qualquer pessoa poderia reusar. Ignorada, remova: o servidor registra um aviso na partida e a variável não abre nada; use `sudo ofertas-invite` |
 | `OFERTAS_DIGEST_FROM` | o usuário SMTP | remetente do resumo, como `Ofertas <ofertas@example.com>`. Necessário quando o usuário SMTP não é um endereço (no Resend é `resend`) |
 
 ## Testes
