@@ -90,6 +90,10 @@ Scraped HTML, deal text and redirect targets. Controls:
 - Anyone who posts in a watched channel can steer a `maybe` to `yes`, and so cause one unwanted notification. That is the worst case of a prompt injection, and it is accepted.
 - Whoever learns a person's push code can read their pushes and send pushes to their phone. Accepted: the code is long and random, shown only to its owner, and can be rotated. The first account's default topic is also in the root-only env file.
 - Whoever can deploy (the CI deploy key, or a compromised dependency or action that reaches the build) can run code as `ofertas-review`, and so use the Claude login it holds. The unit is hardened and the user owns nothing else.
+- **The radar's regular fetch follows redirects of a followed channel.** Only the one-time check of a new channel refuses a redirect to another host. Accepted for now; the fetch reads untrusted pages as data and never runs them.
+- **Switch toggles are not rate limited.** A person can switch a source on and off as often as they like, and each switch on rematches their topics. Accepted for now.
+- **A person can infer whether a channel is already in the catalog.** A known channel is added faster, costs none of the 10 adds an hour, and shows its fetch time moving while the person's own switch is off. The catalog has no names a person can read, but this one bit leaks.
+- **The add limiter is in memory.** The 10 adds an hour per person reset when the app restarts.
 - A source that changes its page layout stops producing deals until the parser is updated. The Fontes screen shows the error.
 
 ## When to update this file
