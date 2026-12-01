@@ -2,7 +2,7 @@
 
 # ofertas.app
 
-A personal deal radar. It reads public deal sources, matches each deal against your topics and tells you only about what matches: a push right away for urgent topics, a daily e-mail digest, and the web app. One Go binary serves the API and the web app, and the data lives in a single SQLite file.
+A deal radar for a few invited people. It reads public deal sources, matches each deal against your topics and tells you only about what matches: a push right away for urgent topics, a daily e-mail digest, and the web app. One Go binary serves the API and the web app, and the data lives in a single SQLite file.
 
 The first version is being built from the [v1 design](docs/superpowers/specs/2026-11-30-ofertas-design.md) and its [plan](docs/superpowers/plans/2026-11-30-ofertas-v1.md). What exists today is the skeleton: sign-up and login, the three screens (Ofertas, Tópicos, Fontes) still empty, and the database schema with the five seeded sources.
 
@@ -14,6 +14,14 @@ The first version is being built from the [v1 design](docs/superpowers/specs/202
 - Ask Claude about the uncertain matches, through your own Claude Code login, with no API key in the app
 - Push the matches of urgent topics through ntfy, and send the rest in a daily e-mail digest
 - Live updates across tabs and devices, without reloading (SSE on `/api/events`)
+
+## Several people
+
+Accounts are by invitation only. The first account is the administrator. Every other account is made with a single-use invite code that the maintainer generates on the server (`sudo ofertas-invite`); there is no fixed code, and nothing in the app makes an invite.
+
+Per person: topics and their matches, the decisions on them (hidden, confirmed, discarded), the push code (the person's own ntfy topic, shown in Ajustes and replaceable there) and the digest (address, hour, on or off). Nobody sees another person's data: asking for another person's id gives 404.
+
+Shared by everyone: the sources and their fetching, the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. Sources per person is planned and not built yet, so every account reads the same sources for now.
 
 ## Stack
 
@@ -66,11 +74,12 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_COLLECT` | `true` | `false` turns the background jobs off (no fetching, no pushes, no digest). Used by the end-to-end tests |
 | `OFERTAS_PUBLIC_URL` | empty | the public address of the app, such as `https://ofertas.example`. Used for the "Abrir no app" button of the pushes and the footer of the digest. Empty leaves those links out |
 | `OFERTAS_NTFY_SERVER` | `https://ntfy.sh` | ntfy server that receives the pushes. Must be an `https` URL |
-| `OFERTAS_NTFY_TOPIC` | empty | ntfy topic, at least 32 characters, random: it works as a password. Empty turns pushes off |
-| `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS. The three `OFERTAS_SMTP_*` settings are all set or all empty; empty turns the digest off |
+| `OFERTAS_NTFY_TOPIC` | empty | optional: the push code given to the first account, once, at start. At least 32 characters, random: it works as a password. Every other account gets its own random code at sign-up, and each person can replace theirs in Ajustes. Pushes need no setting beyond `OFERTAS_NTFY_SERVER`, which has a default; an account with no code gets none |
+| `OFERTAS_SMTP_ADDR` | empty | SMTP server of the digest, `host:port`, with STARTTLS. The three `OFERTAS_SMTP_*` settings are all set or all empty. The digest is on when all three are set and off when they are empty; each person then chooses address, hour and switch in Ajustes |
 | `OFERTAS_SMTP_USER` | empty | SMTP user, which is also the sender |
 | `OFERTAS_SMTP_PASSWORD` | empty | SMTP password (an app password of a mailbox made only for this app) |
-| `OFERTAS_DIGEST_TO` | empty | optional: the digest address given to the first account, once, at start (each person can change it in Ajustes; empty means the account e-mail). Only valid with the `OFERTAS_SMTP_*` settings |
+| `OFERTAS_DIGEST_TO` | empty | optional: the default digest address of the first account only, copied once at start. Everyone else starts with their account e-mail, and each person can change theirs in Ajustes. Only valid with the `OFERTAS_SMTP_*` settings |
+| `OFERTAS_INVITE_CODE` | removed | a fixed code anyone could reuse. The server refuses to start while it is set; use `sudo ofertas-invite` |
 | `OFERTAS_DIGEST_FROM` | the SMTP user | sender of the digest, such as `Ofertas <ofertas@example.com>`. Needed when the SMTP user is not an address (Resend's is `resend`) |
 
 ## Tests
