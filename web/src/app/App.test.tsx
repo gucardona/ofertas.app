@@ -19,7 +19,7 @@ const other = (url: string) => ({
   body: url === "/api/topics" ? { topics: [] }
     : url === "/api/sources" ? { sources: [] }
     : url.startsWith("/api/deals") ? { deals: [], review_count: 0 }
-    : url === "/api/settings" ? { digest_enabled: true, digest_hour: 20, review_calls_today: 0, review_daily_cap: 60, digest_configured: false }
+    : url === "/api/settings" ? { digest_enabled: true, digest_hour: 20, review_calls_today: 0, review_daily_cap: 60, digest_configured: false, ended_ttl_days: 3 }
     : {},
 });
 

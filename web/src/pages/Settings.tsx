@@ -7,6 +7,7 @@ import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
 import { PasswordSheet } from "../features/account/PasswordSheet";
 import { DigestSettings } from "../features/settings/DigestSettings";
+import { EndedSettings } from "../features/settings/EndedSettings";
 import { PushSetup } from "../features/settings/PushSetup";
 import { TestSends } from "../features/settings/TestSends";
 import { useAction } from "../hooks/useAction";
@@ -14,7 +15,7 @@ import { setTheme, storedTheme, type Theme } from "../lib/theme";
 import { ListGroup, ListRow } from "../ui/ListGroup";
 import { Segmented } from "../ui/Segmented";
 
-/** Ajustes: two groups, Conta (name, e-mail, password, theme, sign out) and Notificações (phone push, digest, test sends, app use). */
+/** Ajustes: three groups, Conta (name, e-mail, password, theme, sign out), Ofertas (how long an ended deal stays) and Notificações (phone push, digest, test sends, app use). */
 export function Settings() {
   return (
     <>
@@ -26,6 +27,10 @@ export function Settings() {
           <Profile />
           <Appearance />
           <SignOut />
+        </section>
+        <section className="sec" aria-labelledby="sec-deals">
+          <h2 id="sec-deals">Ofertas</h2>
+          <EndedDeals />
         </section>
         <section className="sec" aria-labelledby="sec-notify">
           <h2 id="sec-notify">Notificações</h2>
@@ -56,6 +61,11 @@ function Profile() {
       <PasswordSheet open={changing} onClose={() => setChanging(false)} />
     </>
   );
+}
+
+function EndedDeals() {
+  const s = useSettings().data;
+  return s ? <EndedSettings s={s} /> : null;
 }
 
 function Notifications() {
