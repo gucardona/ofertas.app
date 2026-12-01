@@ -261,6 +261,13 @@ func TestFollowingAChannelRematchesMyTopics(t *testing.T) {
 	}
 }
 
+// followAll makes filler accounts follow the sources with ids from..to, 15 each, so they all count as followed.
+func followAll(app *apitest.App, from, to int) {
+	app.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
+		INSERT INTO users (id, name, email, password_hash) SELECT 1000 + i, 'filler' || i, 'filler' || i || '@example.com', 'x' FROM n`)
+	app.Exec(`INSERT INTO user_sources (user_id, source_id) SELECT 1000 + (id - ?1) / 15, id FROM sources WHERE id BETWEEN ?1 AND ?2`, from, to)
+}
+
 func TestAddLimits(t *testing.T) {
 	t.Run("15 followed channels per person", func(t *testing.T) {
 		app, ana := newApp(t)
@@ -292,6 +299,7 @@ func TestAddLimits(t *testing.T) {
 		if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM sources`); n != 200 {
 			t.Fatalf("%d catalog rows, want 200", n)
 		}
+		followAll(app, 6, 200) // 13 other people follow the 195 added channels, 15 each
 		var out errorBody
 		if got := ana.DoRaw("POST", "/api/sources", map[string]string{"handle": "canal_extra"}, &out); got != 409 {
 			t.Fatalf("status %d, want 409", got)
@@ -302,6 +310,28 @@ func TestAddLimits(t *testing.T) {
 		// a channel already in the catalog can still be followed
 		ana.Do("DELETE", "/api/sources/1", nil, 204, nil)
 		ana.Do("POST", "/api/sources", map[string]string{"handle": "vrlofertas"}, 201, nil)
+	})
+	t.Run("channels nobody follows do not fill the catalog", func(t *testing.T) {
+		app, ana := newApp(t)
+		app.AddChannel("canal_extra")
+		app.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 195)
+			INSERT INTO sources (kind, name, handle) SELECT 'telegram', 'c' || i, 'canal_' || i || '_x' FROM n`)
+		followAll(app, 6, 200)
+		app.Exec(`DELETE FROM user_sources WHERE source_id > 105`) // the people unfollow 95 of the 195 channels
+		var added sourceBody
+		ana.Do("POST", "/api/sources", map[string]string{"handle": "canal_extra"}, 201, &added)
+		ana.Do("DELETE", "/api/sources/"+strconv.FormatInt(added.ID, 10), nil, 204, nil)
+		app.Exec(`DELETE FROM user_sources WHERE source_id > 6`) // and the rest: 200 rows, only the shipped ones followed
+		for i := 1; i <= 8; i++ {                                // adding and unfollowing in a loop cannot fill it either
+			app.AddChannel(fmt.Sprintf("loop_%02d", i))
+			ana.Do("POST", "/api/sources", map[string]string{"handle": fmt.Sprintf("loop_%02d", i)}, 201, &added)
+			ana.Do("DELETE", "/api/sources/"+strconv.FormatInt(added.ID, 10), nil, 204, nil)
+		}
+		if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM sources`); n < 200 {
+			t.Fatalf("%d catalog rows, the test needs 200 or more", n)
+		}
+		app.AddChannel("one_more")
+		ana.Do("POST", "/api/sources", map[string]string{"handle": "one_more"}, 201, nil)
 	})
 	t.Run("10 adds an hour per person", func(t *testing.T) {
 		app, ana := newApp(t)

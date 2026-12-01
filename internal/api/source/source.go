@@ -27,7 +27,7 @@ const (
 
 	// maxFollowed is the most channels one person follows, the shipped ones included.
 	maxFollowed = 15
-	// maxCatalog is the most channels the app keeps in total, whoever follows them.
+	// maxCatalog is the most channels the app keeps that at least one person follows.
 	maxCatalog = 200
 	// maxAddsPerHour is the most new channels one person may have the app read from Telegram in an hour.
 	maxAddsPerHour = 10
@@ -287,7 +287,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 }
 
 // canFollow returns the 409 that stops userID from following handle: they already do, they follow maxFollowed
-// channels, or the handle is new and the catalog holds maxCatalog.
+// channels, or the handle is new and maxCatalog channels are followed by someone. A catalog row nobody follows does
+// not count, so adding and unfollowing in a loop cannot fill the limit.
 func (h *Handler) canFollow(ctx context.Context, q httpx.Querier, userID int64, handle string) error {
 	var already bool
 	var followed, catalog int
@@ -295,7 +296,7 @@ func (h *Handler) canFollow(ctx context.Context, q httpx.Querier, userID int64, 
 	if err := q.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM user_sources us JOIN sources s ON s.id = us.source_id WHERE us.user_id = ?1 AND s.handle = ?2),
 		        (SELECT COUNT(*) FROM user_sources WHERE user_id = ?1),
-		        (SELECT COUNT(*) FROM sources),
+		        (SELECT COUNT(DISTINCT source_id) FROM user_sources),
 		        EXISTS (SELECT 1 FROM sources WHERE handle = ?2)`, userID, handle).Scan(&already, &followed, &catalog, &known); err != nil {
 		return err
 	}
