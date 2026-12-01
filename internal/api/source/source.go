@@ -1,5 +1,6 @@
-// Package source serves the list of deal sources: turning them on and off, adding Telegram channels and
-// removing them.
+// Package source serves the deal sources of each person: the channels they follow, switching them on and off,
+// following new Telegram channels and unfollowing them. The sources table is a shared catalog that nobody sees as a
+// whole; every route works through the caller's own user_sources rows.
 package source
 
 import (
@@ -7,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +22,37 @@ const (
 	statsWindow = 30 * 24 * time.Hour
 	// checkTimeout is how long the one-time check of a new channel may take.
 	checkTimeout = 20 * time.Second
+	// telegramOrigin is the only host a channel is read from. It is a constant, never built from what a person types.
+	telegramOrigin = "https://t.me"
+
+	// maxFollowed is the most channels one person follows, the shipped ones included.
+	maxFollowed = 15
+	// maxCatalog is the most channels the app keeps in total, whoever follows them.
+	maxCatalog = 200
+	// maxAddsPerHour is the most new channels one person may have the app read from Telegram in an hour.
+	maxAddsPerHour = 10
+	// addsWindow is the window of maxAddsPerHour.
+	addsWindow = time.Hour
+)
+
+// The messages for a channel that cannot be added, in the words of the design table "What can be added".
+const (
 	// notFoundMsg is the message for a channel whose public preview cannot be read.
-	notFoundMsg = "Canal não encontrado ou sem prévia pública."
+	notFoundMsg = "Canal não encontrado ou sem prévia pública. Só canais públicos funcionam."
+	// inviteMsg is the message for an invite link.
+	inviteMsg = "Links de convite são de grupos privados. Só canais públicos com prévia na web funcionam."
+	// whatsappMsg is the message for a WhatsApp link.
+	whatsappMsg = "O WhatsApp não é suportado. Procure o mesmo canal no Telegram."
+	// handleMsg is the message for anything that is not the name of a public Telegram channel.
+	handleMsg = "Informe o nome de um canal público do Telegram, como @nomedocanal."
+	// alreadyMsg is the message for a channel the person already follows.
+	alreadyMsg = "Você já segue este canal."
+	// tooManyFollowedMsg is the message for a person who follows maxFollowed channels.
+	tooManyFollowedMsg = "Você já segue 15 canais. Deixe de seguir algum para adicionar outro."
+	// catalogFullMsg is the message for a new channel when the app already keeps maxCatalog.
+	catalogFullMsg = "O app já chegou ao limite de canais. Tente outro canal que já esteja na lista."
+	// cannotUnfollowMsg is the message for Promobit, which can only be switched off.
+	cannotUnfollowMsg = "Esta fonte não pode ser excluída, só desligada."
 )
 
 // ErrNoPreview is what a Checker returns for a channel that does not exist or has no public preview.
@@ -30,59 +62,70 @@ var ErrNoPreview = errors.New("source: channel has no public preview")
 // not reach the network.
 type Checker func(ctx context.Context, handle string) error
 
-// CheckTelegram is the Checker used in production: it fetches the public preview of the channel and requires at
-// least one post with text.
-func CheckTelegram(ctx context.Context, handle string) error {
-	t := &src.Telegram{Handle: handle, BaseURL: "https://t.me"}
-	posts, err := t.Fetch(ctx, "")
-	if err != nil {
-		return errors.Join(ErrNoPreview, err)
+// CheckTelegram is the Checker used in production: it reads https://t.me/s/<handle>, which Telegram serves as the
+// public preview of a channel, and requires at least one post. The host is fixed to t.me.
+var CheckTelegram = NewTelegramCheck(telegramOrigin)
+
+// NewTelegramCheck returns a Checker that reads the preview of a channel from baseURL, which is "https://t.me" in
+// production and a test server in tests. The handle has to be a valid channel handle, so it cannot change the path or
+// the host, and a redirect to another host is refused, so a response cannot send the read anywhere else.
+func NewTelegramCheck(baseURL string) Checker {
+	return func(ctx context.Context, handle string) error {
+		base, err := url.Parse(baseURL)
+		if err != nil {
+			return errors.Join(ErrNoPreview, err)
+		}
+		client := &http.Client{
+			Timeout: checkTimeout,
+			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+				if req.URL.Host != base.Host || req.URL.Scheme != base.Scheme {
+					return errors.New("source: redirect to another host refused")
+				}
+				return nil
+			},
+		}
+		t := &src.Telegram{Handle: handle, BaseURL: baseURL, Client: client}
+		posts, err := t.Fetch(ctx, "")
+		if err != nil {
+			return errors.Join(ErrNoPreview, err)
+		}
+		if len(posts) == 0 {
+			return ErrNoPreview
+		}
+		return nil
 	}
-	if len(posts) == 0 {
-		return ErrNoPreview
-	}
-	return nil
+}
+
+// Rematcher matches the recent deals of a source against a person's topics. *radar.Radar implements it.
+type Rematcher interface {
+	// RematchSource matches the recent deals that sourceID has posted against the topics of userID.
+	RematchSource(ctx context.Context, userID, sourceID int64) error
 }
 
 // Handler serves the source routes.
 type Handler struct {
 	*httpx.Env
-	check Checker
+	check   Checker
+	rematch Rematcher
+	adds    *httpx.RateLimiter
 }
 
-// New returns a Handler sharing env that verifies new channels with check.
-func New(env *httpx.Env, check Checker) *Handler { return &Handler{Env: env, check: check} }
+// New returns a Handler sharing env that verifies new channels with check and rematches a person's topics with
+// rematch when they follow or switch on a source.
+func New(env *httpx.Env, check Checker, rematch Rematcher) *Handler {
+	return &Handler{Env: env, check: check, rematch: rematch, adds: httpx.NewRateLimiter(maxAddsPerHour, addsWindow)}
+}
 
 // Routes registers the source routes on mux; user wraps the handlers that need a signed-in user.
 func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.Handler) {
 	mux.Handle("GET /api/sources", user(h.list))
-	mux.Handle("POST /api/sources", user(h.adminOnly(h.create)))
-	mux.Handle("PUT /api/sources/{id}", user(h.adminOnly(h.update)))
-	mux.Handle("DELETE /api/sources/{id}", user(h.adminOnly(h.remove)))
+	mux.Handle("POST /api/sources", user(h.create))
+	mux.Handle("PUT /api/sources/{id}", user(h.update))
+	mux.Handle("DELETE /api/sources/{id}", user(h.remove))
 }
 
-// errAdminOnly is the 403 for a person who is not the administrator trying to change the sources.
-var errAdminOnly = &httpx.APIError{Status: http.StatusForbidden, Code: "forbidden",
-	Message: "Só o administrador gerencia as fontes por enquanto."}
-
-// adminOnly runs next only for the administrator, read from the database on every request. The sources are shared
-// by everyone, so until each person has their own, only the administrator may change them.
-func (h *Handler) adminOnly(next httpx.HandlerFunc) httpx.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) error {
-		var admin bool
-		err := h.DB.QueryRowContext(r.Context(), `SELECT is_admin FROM users WHERE id = ?`,
-			httpx.UserIDFrom(r.Context())).Scan(&admin)
-		if err != nil {
-			return err
-		}
-		if !admin {
-			return errAdminOnly
-		}
-		return next(w, r)
-	}
-}
-
-// sourceDTO is a source with how it is doing and what it brought in the last 30 days.
+// sourceDTO is a source the caller follows, with whether the caller has it switched on, how it is doing and what it
+// brought in the last 30 days.
 type sourceDTO struct {
 	ID           int64   `json:"id"`
 	Kind         string  `json:"kind"`
@@ -95,17 +138,19 @@ type sourceDTO struct {
 	Exclusive30d int     `json:"exclusive_30d"`
 }
 
-// load returns the sources in creation order, or only the one with the given id when id is not zero.
-// exclusive_30d counts the deals no other source posted in the window.
-func (h *Handler) load(ctx context.Context, id int64) ([]sourceDTO, error) {
+// load returns the sources userID follows, in creation order, or only the one with the given id when id is not zero.
+// exclusive_30d counts the deals no other source userID follows posted in the window.
+func (h *Handler) load(ctx context.Context, userID, id int64) ([]sourceDTO, error) {
 	cutoff := httpx.Stamp(h.Now().Add(-statsWindow))
 	rows, err := h.DB.QueryContext(ctx,
-		`SELECT s.id, s.kind, s.name, s.handle, s.enabled, s.last_fetch_at, s.last_error,
+		`SELECT s.id, s.kind, s.name, s.handle, us.enabled, s.last_fetch_at, s.last_error,
 		        (SELECT COUNT(DISTINCT p.deal_id) FROM deal_posts p WHERE p.source_id = s.id AND p.seen_at >= ?),
 		        (SELECT COUNT(DISTINCT p.deal_id) FROM deal_posts p WHERE p.source_id = s.id AND p.seen_at >= ?
-		           AND NOT EXISTS (SELECT 1 FROM deal_posts q WHERE q.deal_id = p.deal_id AND q.source_id <> s.id
-		                           AND q.seen_at >= ?))
-		 FROM sources s WHERE ? = 0 OR s.id = ? ORDER BY s.id`, cutoff, cutoff, cutoff, id, id)
+		           AND NOT EXISTS (SELECT 1 FROM deal_posts q JOIN user_sources mine ON mine.source_id = q.source_id
+		                           WHERE q.deal_id = p.deal_id AND q.source_id <> s.id AND mine.user_id = us.user_id
+		                             AND q.seen_at >= ?))
+		 FROM user_sources us JOIN sources s ON s.id = us.source_id
+		 WHERE us.user_id = ? AND (? = 0 OR s.id = ?) ORDER BY s.id`, cutoff, cutoff, cutoff, userID, id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -126,9 +171,9 @@ func (h *Handler) load(ctx context.Context, id int64) ([]sourceDTO, error) {
 	return out, rows.Err()
 }
 
-// one returns the source with the given id, or a 404.
-func (h *Handler) one(ctx context.Context, id int64) (sourceDTO, error) {
-	list, err := h.load(ctx, id)
+// one returns the source with the given id if userID follows it, or a 404.
+func (h *Handler) one(ctx context.Context, userID, id int64) (sourceDTO, error) {
+	list, err := h.load(ctx, userID, id)
 	if err != nil {
 		return sourceDTO{}, err
 	}
@@ -138,9 +183,9 @@ func (h *Handler) one(ctx context.Context, id int64) (sourceDTO, error) {
 	return list[0], nil
 }
 
-// list returns every source.
+// list returns the sources the caller follows.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
-	sources, err := h.load(r.Context(), 0)
+	sources, err := h.load(r.Context(), httpx.UserIDFrom(r.Context()), 0)
 	if err != nil {
 		return err
 	}
@@ -148,22 +193,38 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// invalidHandle is the field error for a handle that cannot be a channel.
-var invalidHandle = httpx.ValidationError(map[string]string{"handle": "Use só letras, números e _ (de 5 a 32 caracteres)."})
-
-// cleanHandle removes the spaces, a leading "@" and a t.me link prefix from what the person typed, and
-// lowercases it: Telegram handles ignore case.
-func cleanHandle(s string) string {
-	s = strings.TrimSpace(s)
-	for _, p := range []string{"https://", "http://"} {
-		s = strings.TrimPrefix(s, p)
-	}
-	s = strings.TrimPrefix(s, "t.me/")
-	s = strings.TrimPrefix(s, "@")
-	return strings.ToLower(s)
+// badHandle is the 400 for a field "handle" that cannot be added, with msg as the reason.
+func badHandle(msg string) *httpx.APIError {
+	return &httpx.APIError{Status: http.StatusBadRequest, Code: "validation", Message: msg, Fields: map[string]string{"handle": msg}}
 }
 
-// create adds a Telegram channel after checking its public preview once.
+// parseChannel reads what the person typed in the add field and returns the channel handle, lowercased, or the 400
+// that says why it is not a public Telegram channel. It accepts "@canal", "canal", "t.me/canal", "https://t.me/canal"
+// and "https://t.me/s/canal" (and http, and a trailing slash); it never looks at anything but the text.
+func parseChannel(input string) (string, *httpx.APIError) {
+	s := strings.ToLower(strings.TrimSpace(input))
+	if strings.Contains(s, "wa.me") || strings.Contains(s, "whatsapp.com") {
+		return "", badHandle(whatsappMsg)
+	}
+	rest := strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
+	handle := strings.TrimPrefix(rest, "@")
+	if path, ok := strings.CutPrefix(rest, "t.me/"); ok {
+		path = strings.TrimSuffix(path, "/")
+		if strings.HasPrefix(path, "+") || path == "joinchat" || strings.HasPrefix(path, "joinchat/") {
+			return "", badHandle(inviteMsg)
+		}
+		handle = strings.TrimPrefix(path, "s/")
+	} else if rest != s || strings.ContainsAny(rest, "/.:?#") {
+		return "", badHandle(handleMsg) // a scheme without t.me, or a path, or an address: any other site
+	}
+	if !src.ValidHandle(handle) || strings.HasSuffix(handle, "bot") {
+		return "", badHandle(handleMsg)
+	}
+	return handle, nil
+}
+
+// create makes the caller follow a Telegram channel. A channel the app already has is followed as it is; a new one is
+// read once from t.me, must show at least one post, and joins the catalog.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Handle string `json:"handle"`
@@ -171,47 +232,95 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
-	handle := cleanHandle(in.Handle)
-	if !src.ValidHandle(handle) {
-		return invalidHandle
+	handle, perr := parseChannel(in.Handle)
+	if perr != nil {
+		return perr
 	}
-	var exists bool
-	if err := h.DB.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM sources WHERE handle = ?)`, handle).Scan(&exists); err != nil {
+	ctx, userID := r.Context(), httpx.UserIDFrom(r.Context())
+	if err := h.canFollow(ctx, h.DB, userID, handle); err != nil {
 		return err
 	}
-	if exists {
-		return httpx.ErrConflict("Esse canal já está na lista.")
+	var known bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sources WHERE handle = ?)`, handle).Scan(&known); err != nil {
+		return err
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
-	defer cancel()
-	if err := h.check(ctx, handle); err != nil {
-		if r.Context().Err() == nil {
-			h.Log.WarnContext(r.Context(), "check telegram channel", "handle", handle, "err", err)
+	if !known {
+		if !h.adds.Allow("add:user:" + strconv.FormatInt(userID, 10)) {
+			return httpx.ErrRateLimited
 		}
-		return &httpx.APIError{Status: http.StatusBadRequest, Code: "validation", Message: notFoundMsg,
-			Fields: map[string]string{"handle": notFoundMsg}}
+		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
+		defer cancel()
+		if err := h.check(cctx, handle); err != nil {
+			if ctx.Err() == nil {
+				h.Log.WarnContext(ctx, "check telegram channel", "handle", handle, "err", err)
+			}
+			return badHandle(notFoundMsg)
+		}
 	}
 
 	var id int64
-	if err := h.DB.QueryRowContext(r.Context(),
-		`INSERT INTO sources (kind, name, handle, created_at) VALUES ('telegram', ?, ?, ?) RETURNING id`,
-		"@"+handle, handle, httpx.Stamp(h.Now())).Scan(&id); err != nil {
-		if httpx.IsUnique(err) {
-			return httpx.ErrConflict("Esse canal já está na lista.")
+	err := h.InTx(ctx, func(tx *sql.Tx) error {
+		if err := h.canFollow(ctx, tx, userID, handle); err != nil { // again, now that no other request can interleave
+			return err
 		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sources (kind, name, handle, created_at) VALUES ('telegram', ?, ?, ?) ON CONFLICT (handle) DO NOTHING`,
+			"@"+handle, handle, httpx.Stamp(h.Now())); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM sources WHERE handle = ?`, handle).Scan(&id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO user_sources (user_id, source_id) VALUES (?, ?)`, userID, id)
 		return err
-	}
-	s, err := h.one(r.Context(), id)
+	})
 	if err != nil {
 		return err
 	}
-	h.Mutated(r)
+	h.afterFollow(ctx, userID, id)
+	s, err := h.one(ctx, userID, id)
+	if err != nil {
+		return err
+	}
 	httpx.WriteJSON(w, http.StatusCreated, s)
 	return nil
 }
 
-// update turns a source on or off.
+// canFollow returns the 409 that stops userID from following handle: they already do, they follow maxFollowed
+// channels, or the handle is new and the catalog holds maxCatalog.
+func (h *Handler) canFollow(ctx context.Context, q httpx.Querier, userID int64, handle string) error {
+	var already bool
+	var followed, catalog int
+	var known bool
+	if err := q.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM user_sources us JOIN sources s ON s.id = us.source_id WHERE us.user_id = ?1 AND s.handle = ?2),
+		        (SELECT COUNT(*) FROM user_sources WHERE user_id = ?1),
+		        (SELECT COUNT(*) FROM sources),
+		        EXISTS (SELECT 1 FROM sources WHERE handle = ?2)`, userID, handle).Scan(&already, &followed, &catalog, &known); err != nil {
+		return err
+	}
+	switch {
+	case already:
+		return httpx.ErrConflict(alreadyMsg)
+	case followed >= maxFollowed:
+		return httpx.ErrConflict(tooManyFollowedMsg)
+	case !known && catalog >= maxCatalog:
+		return httpx.ErrConflict(catalogFullMsg)
+	}
+	return nil
+}
+
+// afterFollow runs what a person who just followed or switched on source id needs: their topics are matched against
+// the source's recent deals, and every open screen refreshes. A failed rematch is logged, since the change itself was
+// saved and the next edit of a topic matches again.
+func (h *Handler) afterFollow(ctx context.Context, userID, id int64) {
+	if err := h.rematch.RematchSource(ctx, userID, id); err != nil && ctx.Err() == nil {
+		h.Log.WarnContext(ctx, "rematch topics for a followed source", "source", id, "err", err)
+	}
+	h.NotifyAll(ctx)
+}
+
+// update switches a source the caller follows on or off, for the caller only.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
@@ -226,39 +335,52 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	if in.Enabled == nil {
 		return httpx.ValidationError(map[string]string{"enabled": "Informe se a fonte fica ligada."})
 	}
-	res, err := h.DB.ExecContext(r.Context(), `UPDATE sources SET enabled = ? WHERE id = ?`, *in.Enabled, id)
+	userID := httpx.UserIDFrom(r.Context())
+	res, err := h.DB.ExecContext(r.Context(), `UPDATE user_sources SET enabled = ? WHERE user_id = ? AND source_id = ?`,
+		*in.Enabled, userID, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return httpx.ErrNotFound
 	}
-	s, err := h.one(r.Context(), id)
+	if *in.Enabled {
+		h.afterFollow(r.Context(), userID, id)
+	} else {
+		h.NotifyAll(r.Context())
+	}
+	s, err := h.one(r.Context(), userID, id)
 	if err != nil {
 		return err
 	}
-	h.Mutated(r)
 	httpx.WriteJSON(w, http.StatusOK, s)
 	return nil
 }
 
-// remove deletes a Telegram source. Promobit can only be turned off.
+// remove makes the caller stop following a source. The catalog row stays. Promobit can only be switched off.
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) error {
 	id, err := httpx.PathID(r, "id")
 	if err != nil {
 		return err
 	}
+	userID := httpx.UserIDFrom(r.Context())
 	var kind string
-	if err := h.DB.QueryRowContext(r.Context(), `SELECT kind FROM sources WHERE id = ?`, id).Scan(&kind); err != nil {
+	err = h.DB.QueryRowContext(r.Context(),
+		`SELECT s.kind FROM user_sources us JOIN sources s ON s.id = us.source_id WHERE us.user_id = ? AND s.id = ?`,
+		userID, id).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
 		return err
 	}
 	if kind != "telegram" {
-		return httpx.ErrConflict("Esta fonte não pode ser excluída, só desligada.")
+		return httpx.ErrConflict(cannotUnfollowMsg)
 	}
-	if _, err := h.DB.ExecContext(r.Context(), `DELETE FROM sources WHERE id = ?`, id); err != nil {
+	if _, err := h.DB.ExecContext(r.Context(), `DELETE FROM user_sources WHERE user_id = ? AND source_id = ?`, userID, id); err != nil {
 		return err
 	}
-	h.Mutated(r)
+	h.NotifyAll(r.Context())
 	httpx.NoContent(w)
 	return nil
 }
