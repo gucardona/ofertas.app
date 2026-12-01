@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	// endedWindow is how old a deal may be and still be checked for its end.
-	endedWindow = 7 * 24 * time.Hour
+	// endedWindow is how old a deal may be and still be checked for its end. It matches the 30 days housekeeping
+	// keeps a deal.
+	endedWindow = 30 * 24 * time.Hour
 	// endedBatch is the most offer pages one check fetches.
 	endedBatch = 50
 	// endedFinished is the Promobit status of an offer that ended.
@@ -26,8 +27,10 @@ func (r *Radar) offerStatus(ctx context.Context, url string) (string, error) {
 }
 
 // CheckEnded asks Promobit, one page at a time, whether the deals people can see ended: those with a Promobit
-// post and a "yes" or "maybe" match, first seen in the last 7 days and not ended yet, at most 50 per call. A deal
-// whose offer is FINISHED gets ended_at. A failed page changes nothing and is asked again next time.
+// post and a "yes" or "maybe" match, first seen in the last 30 days and not ended yet, at most 50 per call, the ones
+// asked longest ago first (never asked first), so every deal gets its turn. Each page that answers gets
+// ended_checked_at, and a deal whose offer is FINISHED also gets ended_at. A failed page changes nothing and is
+// asked again next time.
 func (r *Radar) CheckEnded(ctx context.Context) error {
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
@@ -38,7 +41,7 @@ func (r *Radar) CheckEnded(ctx context.Context) error {
 		 WHERE d.ended_at IS NULL AND d.first_seen_at >= ?
 		   AND EXISTS (SELECT 1 FROM matches m WHERE m.deal_id = d.id AND m.verdict IN ('yes', 'maybe'))
 		 GROUP BY d.id
-		 ORDER BY d.first_seen_at DESC, d.id DESC
+		 ORDER BY d.ended_checked_at, d.first_seen_at DESC, d.id DESC
 		 LIMIT ?`,
 		now.Add(-endedWindow).Format(timeLayout), endedBatch)
 	if err != nil {
@@ -76,11 +79,16 @@ func (r *Radar) CheckEnded(ctx context.Context) error {
 			r.Log.Warn("check ended", "deal", c.id, "err", err)
 			continue
 		}
+		stamp := now.Format(timeLayout)
 		if status != endedFinished {
+			if _, err := r.DB.ExecContext(ctx, `UPDATE deals SET ended_checked_at = ? WHERE id = ?`, stamp, c.id); err != nil {
+				return fmt.Errorf("radar: mark deal checked: %w", err)
+			}
 			continue
 		}
-		if _, err := r.DB.ExecContext(ctx, `UPDATE deals SET ended_at = ? WHERE id = ? AND ended_at IS NULL`,
-			now.Format(timeLayout), c.id); err != nil {
+		if _, err := r.DB.ExecContext(ctx,
+			`UPDATE deals SET ended_checked_at = ?, ended_at = COALESCE(ended_at, ?) WHERE id = ?`,
+			stamp, stamp, c.id); err != nil {
 			return fmt.Errorf("radar: mark deal ended: %w", err)
 		}
 		ended = true
