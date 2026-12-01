@@ -52,9 +52,6 @@ func inviteHash(code string) []byte {
 // inviteAttempts is how many codes CreateInvite draws before giving up on collisions.
 const inviteAttempts = 3
 
-// inviteGenerator draws a code; tests replace it to force a collision.
-var inviteGenerator = newInviteCode
-
 // errInviteCollision is returned when every code drawn was already stored.
 var errInviteCollision = errors.New("auth: could not draw an unused invite code")
 
@@ -62,9 +59,14 @@ var errInviteCollision = errors.New("auth: could not draw an unused invite code"
 // The hash is the table's primary key, so a code that is already stored is refused by the insert and a new one is
 // drawn, up to three times.
 func CreateInvite(ctx context.Context, d *sql.DB, now time.Time, ttl time.Duration) (string, time.Time, error) {
+	return createInvite(ctx, d, now, ttl, newInviteCode)
+}
+
+// createInvite is CreateInvite with the code generator passed in, so a test can force a collision.
+func createInvite(ctx context.Context, d *sql.DB, now time.Time, ttl time.Duration, gen func() (string, error)) (string, time.Time, error) {
 	exp := now.UTC().Add(ttl)
 	for range inviteAttempts {
-		code, err := inviteGenerator()
+		code, err := gen()
 		if err != nil {
 			return "", time.Time{}, err
 		}

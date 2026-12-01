@@ -4,9 +4,7 @@ package settings
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ofertas/internal/api/auth"
 	"ofertas/internal/api/httpx"
 	"ofertas/internal/notify"
 )
@@ -67,7 +66,7 @@ func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.H
 }
 
 // settingsDTO is what Ajustes shows. PushTopic is the caller's own secret ntfy code, null when they have none.
-// NtfyConfigured and DigestConfigured tell whether the server has pushes and the e-mail digest at all.
+// DigestConfigured tells whether the server can send the e-mail digest at all.
 type settingsDTO struct {
 	DigestEnabled    bool    `json:"digest_enabled"`
 	DigestHour       int     `json:"digest_hour"`
@@ -77,7 +76,6 @@ type settingsDTO struct {
 	NtfyServer       string  `json:"ntfy_server"`
 	ReviewCallsToday int     `json:"review_calls_today"`
 	ReviewDailyCap   int     `json:"review_daily_cap"`
-	NtfyConfigured   bool    `json:"ntfy_configured"`
 	DigestConfigured bool    `json:"digest_configured"`
 }
 
@@ -85,7 +83,7 @@ type settingsDTO struct {
 func (h *Handler) read(ctx context.Context, userID int64) (settingsDTO, error) {
 	out := settingsDTO{
 		ReviewDailyCap: h.Cfg.ReviewDailyCap, NtfyServer: h.Cfg.NtfyServer,
-		NtfyConfigured: h.ntfy != nil, DigestConfigured: h.Cfg.DigestEnabled(),
+		DigestConfigured: h.Cfg.DigestEnabled(),
 	}
 	var topic sql.NullString
 	err := h.DB.QueryRowContext(ctx,
@@ -226,11 +224,10 @@ func (h *Handler) rotatePushTopic(w http.ResponseWriter, r *http.Request) error 
 	if err := h.limited(r, "rotate"); err != nil {
 		return err
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	topic, err := auth.NewPushTopic()
+	if err != nil {
 		return err
 	}
-	topic := base64.RawURLEncoding.EncodeToString(b)
 	if _, err := h.DB.ExecContext(r.Context(), `UPDATE users SET push_topic = ? WHERE id = ?`, topic,
 		httpx.UserIDFrom(r.Context())); err != nil {
 		return err

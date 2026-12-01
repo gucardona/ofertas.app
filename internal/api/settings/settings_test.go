@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +25,6 @@ type settingsBody struct {
 	NtfyServer       string  `json:"ntfy_server"`
 	ReviewCallsToday int     `json:"review_calls_today"`
 	ReviewDailyCap   int     `json:"review_daily_cap"`
-	NtfyConfigured   bool    `json:"ntfy_configured"`
 	DigestConfigured bool    `json:"digest_configured"`
 }
 
@@ -53,7 +53,7 @@ func TestDefaults(t *testing.T) {
 	}
 	out.PushTopic = nil
 	want := settingsBody{DigestEnabled: true, DigestHour: 20, AccountEmail: "ana@example.com", NtfyServer: "https://ntfy.test",
-		ReviewDailyCap: 60, NtfyConfigured: true}
+		ReviewDailyCap: 60}
 	if out != want {
 		t.Fatalf("settings = %+v, want %+v", out, want)
 	}
@@ -139,11 +139,6 @@ func TestNtfyTest(t *testing.T) {
 
 func TestNtfyTestWithoutNtfy(t *testing.T) {
 	_, ana := newApp(t, func(c *config.Config) { c.NtfyServer = "" })
-	var cfg settingsBody
-	ana.Do("GET", "/api/settings", nil, 200, &cfg)
-	if cfg.NtfyConfigured {
-		t.Error("ntfy_configured = true without a topic")
-	}
 	var out errorBody
 	if got := ana.DoRaw("POST", "/api/settings/ntfy-test", nil, &out); got != 409 {
 		t.Fatalf("status %d, want 409", got)
@@ -423,5 +418,44 @@ func TestTestSendsAreLimitedPerUser(t *testing.T) {
 			app.SetNow(func() time.Time { return now.Add(61 * time.Minute) })
 			ana.Do("POST", route, nil, 200, nil) // an hour later Ana can go on
 		})
+	}
+}
+
+func TestTestSendLimitsArePerAction(t *testing.T) {
+	_, ana := newApp(t, withDigest)
+	for i := 0; i < 3; i++ {
+		ana.Do("POST", "/api/settings/ntfy-test", nil, 200, nil)
+	}
+	var out errorBody
+	if got := ana.DoRaw("POST", "/api/settings/ntfy-test", nil, &out); got != 429 {
+		t.Fatalf("4th ntfy-test: status %d, want 429", got)
+	}
+	// the used-up action must not block the others
+	ana.Do("POST", "/api/settings/digest-test", nil, 200, nil)
+	ana.Do("POST", "/api/settings/push-topic/rotate", nil, 200, nil)
+}
+
+func TestConcurrentRotateLeavesOneOfTheReturnedCodes(t *testing.T) {
+	_, ana := newApp(t, nil)
+	codes := make([]string, 2)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out struct {
+				PushTopic string `json:"push_topic"`
+			}
+			if got := ana.DoRaw("POST", "/api/settings/push-topic/rotate", nil, &out); got != 200 {
+				t.Errorf("rotate %d: status %d, want 200", i, got)
+			}
+			codes[i] = out.PushTopic
+		}()
+	}
+	wg.Wait()
+	var s settingsBody
+	ana.Do("GET", "/api/settings", nil, 200, &s)
+	if codes[0] == codes[1] || codes[0] == "" || s.PushTopic == nil || (*s.PushTopic != codes[0] && *s.PushTopic != codes[1]) {
+		t.Fatalf("stored %v, returned %q: the stored code must be one of the two returned", s.PushTopic, codes)
 	}
 }

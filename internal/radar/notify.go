@@ -28,8 +28,8 @@ const (
 
 // NotifyPending pushes every "yes" match of an urgent, active topic that was not notified yet and whose deal was
 // first seen in the last 24 hours, to the push topic of the account that owns the topic, then marks it notified.
-// Hidden matches are skipped. One call sends at most pushBatch pushes, and at most pushPerOwner to one owner. A topic with no owner, or an owner with no push topic, gets no push and its matches
-// stay unnotified, so they go to the digest. A failed push leaves the match unmarked, so the next call tries
+// Hidden matches are skipped. One call sends at most pushBatch pushes, and at most pushPerOwner to one owner.
+// A topic with no owner, or an owner with no push topic, gets no push and its matches stay unnotified, so they go to the digest. A failed push leaves the match unmarked, so the next call tries
 // again, and skips the rest of that owner's rows in the batch; the other owners go on. Without a Pusher it does
 // nothing. Calls are serialized, so two callers never push the same match. The API calls it when Claude turns a
 // "maybe" into a "yes".

@@ -95,8 +95,8 @@ func (s *Handler) useInvite(ctx context.Context, tx *sql.Tx, code string, userID
 	return nil
 }
 
-// newPushTopic returns a new ntfy topic for an account: 32 random bytes in URL-safe base64, which act as a secret.
-func newPushTopic() (string, error) {
+// NewPushTopic returns a new ntfy topic for an account: 32 random bytes in URL-safe base64, which act as a secret.
+func NewPushTopic() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -154,7 +154,7 @@ func (s *Handler) register(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	pushTopic, err := newPushTopic()
+	pushTopic, err := NewPushTopic()
 	if err != nil {
 		return err
 	}

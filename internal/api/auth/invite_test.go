@@ -166,6 +166,9 @@ func TestOnlyOneSignupPerInviteCodeAtOnce(t *testing.T) {
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users`); n != 2 {
 		t.Fatalf("%d users, want 2 (Ana and one invitee)", n)
 	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users WHERE is_admin = 1`); n != 1 {
+		t.Fatalf("%d administrators, want only Ana", n)
+	}
 }
 
 func TestRegistrationModeFollowsDBCodes(t *testing.T) {
@@ -217,29 +220,27 @@ func TestHousekeepingRemovesOldInviteCodes(t *testing.T) {
 	}
 }
 
-// fixedCodes makes CreateInvite draw its codes from the list, in order, for the rest of the test.
-func fixedCodes(t *testing.T, codes ...string) {
-	t.Helper()
-	old := auth.SetInviteGenerator(func() (string, error) {
+// fixedCodes returns a generator that draws its codes from the list, in order, repeating the last one.
+func fixedCodes(codes ...string) func() (string, error) {
+	return func() (string, error) {
 		c := codes[0]
 		if len(codes) > 1 {
 			codes = codes[1:]
 		}
 		return c, nil
-	})
-	t.Cleanup(func() { auth.SetInviteGenerator(old) })
+	}
 }
 
-// The generator is a package variable, so the tests that swap it must not run in parallel.
 func TestCreateInviteDrawsAgainWhenTheCodeIsTaken(t *testing.T) {
+	t.Parallel()
 	app := apitest.New(t)
-	fixedCodes(t, "AAAA-BBBB-CCCC", "AAAA-BBBB-CCCC", "DDDD-EEEE-FFFF")
+	gen := fixedCodes("AAAA-BBBB-CCCC", "AAAA-BBBB-CCCC", "DDDD-EEEE-FFFF")
 	ctx := context.Background()
-	first, _, err := auth.CreateInvite(ctx, app.Server().DB, app.Server().Now(), time.Hour)
+	first, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen)
 	if err != nil || first != "AAAA-BBBB-CCCC" {
 		t.Fatalf("first invite: %q, %v", first, err)
 	}
-	second, _, err := auth.CreateInvite(ctx, app.Server().DB, app.Server().Now(), time.Hour)
+	second, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen)
 	if err != nil || second != "DDDD-EEEE-FFFF" {
 		t.Fatalf("second invite after a collision: %q, %v; want a new code", second, err)
 	}
@@ -249,48 +250,17 @@ func TestCreateInviteDrawsAgainWhenTheCodeIsTaken(t *testing.T) {
 }
 
 func TestCreateInviteGivesUpAfterThreeCollisions(t *testing.T) {
+	t.Parallel()
 	app := apitest.New(t)
-	fixedCodes(t, "AAAA-BBBB-CCCC")
+	gen := fixedCodes("AAAA-BBBB-CCCC")
 	ctx := context.Background()
-	if _, _, err := auth.CreateInvite(ctx, app.Server().DB, app.Server().Now(), time.Hour); err != nil {
+	if _, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := auth.CreateInvite(ctx, app.Server().DB, app.Server().Now(), time.Hour); err == nil {
+	if _, _, err := auth.CreateInviteWith(ctx, app.Server().DB, app.Server().Now(), time.Hour, gen); err == nil {
 		t.Fatal("a generator that always collides should end in an error, not loop forever")
 	}
 	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM invite_codes`); n != 1 {
 		t.Fatalf("%d invites stored, want 1", n)
 	}
-}
-
-func TestTwoSignupsWithOneInviteMakeOneAccount(t *testing.T) {
-	app := noEnvCode(t)
-	code := newInvite(t, app, time.Hour)
-	statuses := make([]int, 2)
-	var wg sync.WaitGroup
-	for i := range statuses {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			statuses[i], _ = signUp(app, []string{"a@example.com", "b@example.com"}[i], code)
-		}()
-	}
-	wg.Wait()
-	if created := btoi(statuses[0] == http.StatusCreated) + btoi(statuses[1] == http.StatusCreated); created != 1 {
-		t.Fatalf("statuses %v: want exactly one 201", statuses)
-	}
-	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users`); n != 2 {
-		t.Fatalf("%d users, want 2 (Ana and one invitee)", n)
-	}
-	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM users WHERE is_admin = 1`); n != 1 {
-		t.Fatalf("%d administrators, want only Ana", n)
-	}
-}
-
-// btoi returns 1 for true and 0 for false.
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
