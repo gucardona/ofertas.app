@@ -98,6 +98,32 @@ describe("Fontes", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
   });
 
+  it("counts 15 of 15 channels when the person follows the most it allows", async () => {
+    const many = Array.from({ length: 15 }, (_, i): Source => ({ ...vrl, id: 100 + i, name: `Canal ${i + 1}`, handle: `canal_${i + 1}` }));
+    withSources(many);
+    renderApp(<Fontes />);
+    await screen.findByRole("switch", { name: "Canal 15" });
+    expect(screen.getByText("15 de 15 canais")).toBeTruthy();
+  });
+
+  it("a failed unfollow is told in the sheet, which stays open, and the channel stays listed", async () => {
+    const fetch = mockFetch((_url, init) => (init.method === "DELETE"
+      ? { status: 500, body: { error: { code: "internal", message: "Algo deu errado. Tente de novo." } } }
+      : { body: { sources: [vrl] } }));
+    const user = userEvent.setup();
+    renderApp(<Fontes />);
+    await screen.findByRole("switch", { name: "VRL Melhores Promoções" });
+    await user.click(within(rowOf("VRL Melhores Promoções")).getByRole("button", { name: /VRL Melhores Promoções/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "Deixar de seguir" }));
+    await user.click(within(sheet).getByRole("button", { name: "Confirmar" }));
+    expect((await within(sheet).findByRole("alert")).textContent).toBe("Algo deu errado. Tente de novo.");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.queryByText("Você deixou de seguir este canal")).toBeNull();
+    expect(fetch.mock.calls.some((c) => c[1]?.method === "DELETE")).toBe(true);
+    expect(screen.getByRole("switch", { name: "VRL Melhores Promoções" })).toBeTruthy();
+  });
+
   it("shows a loading bar first and a retry when the list fails", async () => {
     mockFetch({ status: 500, body: { error: { code: "internal", message: "Erro interno" } } });
     const { container } = renderApp(<Fontes />);
