@@ -176,5 +176,5 @@ test("Ajustes shows the alerts and the digest controls", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Enviar notificação de teste" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Resumo diário por e-mail" })).toBeVisible();
   await expect(page.getByLabel("Hora do resumo")).toHaveValue("20");
-  await expect(page.getByText(/Claude hoje: \d+ de \d+/)).toBeVisible();
+  await expect(page.getByText(/Consultas do app hoje: \d+ de \d+/)).toBeVisible();
 });

@@ -113,13 +113,13 @@ describe("Settings, avisos", () => {
   it("shows how many Claude calls were used today", async () => {
     mockFetch();
     renderSettings();
-    expect(await screen.findByText("Claude hoje: 12 de 60 consultas")).toBeTruthy();
+    expect(await screen.findByText("Consultas do app hoje: 12 de 60")).toBeTruthy();
   });
 
   it("the test notification is sent and its result told in a toast", async () => {
     const fetch = mockFetch({ body: { ok: true } });
     const user = renderSettings();
-    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await user.click(await screen.findByRole("button", { name: /^Enviar notificação de teste/ }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Notificação de teste enviada"));
     const call = fetch.mock.calls.find((c) => c[0] === "/api/settings/ntfy-test")!;
     expect(call[1]?.method).toBe("POST");
@@ -128,7 +128,7 @@ describe("Settings, avisos", () => {
   it("tells the server's reason when the test notification fails", async () => {
     mockFetch({ status: 409, body: { error: { code: "conflict", message: "As notificações não estão configuradas.", fields: {} } } });
     const user = renderSettings();
-    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await user.click(await screen.findByRole("button", { name: /^Enviar notificação de teste/ }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("As notificações não estão configuradas."));
   });
 
@@ -138,13 +138,13 @@ describe("Settings, avisos", () => {
     const real = fetch.getMockImplementation()!;
     fetch.mockImplementation(async (url, init) => (url === "/api/settings/ntfy-test" ? new Promise<Response>((r) => { release = () => void real(url, init).then(r); }) : real(url, init)));
     const user = renderSettings();
-    const row = await screen.findByRole("button", { name: "Enviar notificação de teste" });
+    const row = await screen.findByRole("button", { name: /^Enviar notificação de teste/ });
     await user.click(row);
-    await waitFor(() => expect((screen.getByRole("button", { name: /Enviar notificação de teste/ }) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Enviar notificação de teste/ }) as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByRole("button", { name: /Enviando…/ })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /Enviar notificação de teste/ }));
+    await user.click(screen.getByRole("button", { name: /^Enviar notificação de teste/ }));
     release();
-    await waitFor(() => expect((screen.getByRole("button", { name: "Enviar notificação de teste" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Enviar notificação de teste/ }) as HTMLButtonElement).disabled).toBe(false));
     expect(fetch.mock.calls.filter((c) => c[0] === "/api/settings/ntfy-test")).toHaveLength(1);
   });
 
@@ -152,7 +152,7 @@ describe("Settings, avisos", () => {
     let failing = true;
     const fetch = mockFetch((url) => (url === "/api/settings/ntfy-test" && failing ? { status: 502, body: { error: { code: "bad_gateway", message: "Não foi possível enviar.", fields: {} } } } : { status: 204 }));
     const user = renderSettings();
-    await user.click(await screen.findByRole("button", { name: "Enviar notificação de teste" }));
+    await user.click(await screen.findByRole("button", { name: /^Enviar notificação de teste/ }));
     const retry = await screen.findByRole("button", { name: "Tentar de novo" });
     failing = false;
     await user.click(retry);
@@ -164,8 +164,42 @@ describe("Settings, avisos", () => {
     const fetch = mockFetch({ body: { ok: true } });
     const user = renderSettings();
     await user.click(await screen.findByRole("button", { name: "Enviar resumo de teste" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Resumo de teste enviado. Veja seu e-mail."));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Resumo de teste enviado para ana@example.com. Veja seu e-mail."));
     expect(fetch.mock.calls.find((c) => c[0] === "/api/settings/digest-test")?.[1]?.method).toBe("POST");
+  });
+
+  it("the test digest toast names the digest address when one is set", async () => {
+    mockFetch({ body: { ok: true } }, { digest_to: "casa@example.com" });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar resumo de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Resumo de teste enviado para casa@example.com. Veja seu e-mail."));
+  });
+
+  it("the two test rows sit one right below the other in the same list group, with nothing between them", async () => {
+    mockFetch();
+    renderSettings();
+    const push = await screen.findByRole("button", { name: /^Enviar notificação de teste/ });
+    const digest = screen.getByRole("button", { name: "Enviar resumo de teste" });
+    expect(push.parentElement).toBe(digest.parentElement);
+    expect(push.parentElement!.classList.contains("list-group")).toBe(true);
+    expect(push.nextElementSibling).toBe(digest);
+    expect(push.textContent).toContain("Se não chegou, confira o servidor e o código.");
+  });
+
+  it("a 429 on a test send shows the server message and offers no retry", async () => {
+    mockFetch({ status: 429, body: { error: { code: "rate_limited", message: "Muitas tentativas. Tente de novo em uma hora.", fields: {} } } });
+    const user = renderSettings();
+    await user.click(await screen.findByRole("button", { name: "Enviar resumo de teste" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Muitas tentativas. Tente de novo em uma hora."));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+  });
+
+  it("is split into the groups Conta and Notificações", async () => {
+    mockFetch();
+    renderSettings();
+    expect((await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent)).toEqual(["Conta", "Notificações"]);
+    expect(screen.getByRole("region", { name: "Conta" }).contains(screen.getByRole("button", { name: "Sair" }))).toBe(true);
+    expect(screen.getByRole("region", { name: "Notificações" }).contains(await screen.findByLabelText("Hora do resumo"))).toBe(true);
   });
 
   it("the test digest row is off when the e-mail is not configured on the server (the digest row above says why)", async () => {
