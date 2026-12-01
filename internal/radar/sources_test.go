@@ -37,8 +37,12 @@ func TestSourceMatchesOnlyItsFollowers(t *testing.T) {
 	}
 
 	e.setFollow(t, bia, "vrlofertas", 1)
+	before := len(e.push.topics)
 	if err := e.RematchSource(context.Background(), bia, sourceID(t, e, "vrlofertas")); err != nil {
 		t.Fatal(err)
+	}
+	if got := e.push.topics[before:]; !reflect.DeepEqual(got, []string{"topic-bia"}) {
+		t.Errorf("pushes of the rematch went to %q, want only Bia: Ana's deal was pushed in the earlier round", got)
 	}
 	if n := matchCount(t, e, biaTopic); n != 1 {
 		t.Errorf("Bia's matches after following = %d, want 1", n)
@@ -65,6 +69,8 @@ func TestRematchSourceSkipsOtherSourcesAndPausedTopics(t *testing.T) {
 	recent := _now.Add(-time.Hour).Format(timeLayout)
 	e.addDeal(t, "k1", "TV LG OLED C6", "vrlofertas", recent)
 	e.addDeal(t, "k2", "Monitor OLED", "escolhasegura", recent)
+	e.setFollow(t, e.userID, "vrlofertas", 1)
+	e.setFollow(t, e.userID, "escolhasegura", 1)
 	live := e.addTopic(t, "OLED", false, false, 0, "oled")
 	paused := e.addTopic(t, "OLED parado", false, true, 0, "oled")
 
@@ -180,5 +186,43 @@ func TestRematchOnlyDealsFromFollowedSources(t *testing.T) {
 	}
 	if got := str(t, e.db, `SELECT GROUP_CONCAT(deal_id) FROM matches WHERE topic_id = ?`, topic); got != "1" {
 		t.Errorf("deals matched = %q, want only deal 1", got)
+	}
+}
+
+// TestRematchSourceForAFollower checks what following a source pushes and to whom: a deal older than 24 hours matches
+// but is not pushed, a follower with the switch off gets nothing, and a person with no topics is a quiet no-op.
+func TestRematchSourceForAFollower(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	bia := e.addUser(t, "Bia", "bia@example.com", "topic-bia")
+	cris := e.addUser(t, "Cris", "cris@example.com", "topic-cris")
+	dani := e.addUser(t, "Dani", "dani@example.com", "topic-dani")
+	e.addSource(t, "vrlofertas")
+	e.addDeal(t, "new", "TV LG OLED C6", "vrlofertas", "2026-11-30T12:00:00Z") // 3 hours old
+	e.addDeal(t, "old", "TV LG OLED G5", "vrlofertas", "2026-11-29T10:00:00Z") // 29 hours old, inside the 7 days
+	biaTopic := e.addTopicFor(t, bia, "TV da Bia", true, false, 0, "oled")
+	crisTopic := e.addTopicFor(t, cris, "TV da Cris", true, false, 0, "oled")
+	e.setFollow(t, cris, "vrlofertas", 0) // she follows it with the switch off
+	id := sourceID(t, e, "vrlofertas")
+
+	for _, user := range []int64{bia, cris, dani} { // Dani has no topics
+		if err := e.RematchSource(context.Background(), user, id); err != nil {
+			t.Fatalf("RematchSource for user %d: %v", user, err)
+		}
+	}
+	if n := matchCount(t, e, biaTopic); n != 2 {
+		t.Errorf("Bia's matches = %d, want both deals, the old one too", n)
+	}
+	if got := e.push.titles(); !reflect.DeepEqual(got, []string{"TV LG OLED C6 · R$ 7.000,00"}) {
+		t.Errorf("pushes = %q, want only the recent deal", got)
+	}
+	if got := e.push.topics; !reflect.DeepEqual(got, []string{"topic-bia"}) {
+		t.Errorf("push topics = %q, want only Bia's", got)
+	}
+	if n := matchCount(t, e, crisTopic); n != 0 {
+		t.Errorf("Cris's matches = %d, want 0 while her switch is off", n)
+	}
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches`); n != 2 {
+		t.Errorf("%d matches in all, want Bia's 2", n)
 	}
 }

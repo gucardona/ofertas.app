@@ -130,15 +130,16 @@ const (
 	dealsOfFollowedSources = `SELECT id, title, COALESCE(price_cents, 0) FROM deals WHERE first_seen_at >= ?
 		AND EXISTS (SELECT 1 FROM deal_posts p JOIN user_sources us ON us.source_id = p.source_id
 		            WHERE p.deal_id = deals.id AND us.user_id = ? AND us.enabled = 1)`
-	// dealsOfSource selects the deals first seen since the first argument that the source in the second argument
-	// has posted.
+	// dealsOfSource selects the deals first seen since the first argument that the source in the second argument has
+	// posted, if the person in the third argument follows it with the switch on.
 	dealsOfSource = `SELECT id, title, COALESCE(price_cents, 0) FROM deals WHERE first_seen_at >= ?
-		AND EXISTS (SELECT 1 FROM deal_posts p WHERE p.deal_id = deals.id AND p.source_id = ?)`
+		AND EXISTS (SELECT 1 FROM deal_posts p JOIN user_sources us ON us.source_id = p.source_id
+		            WHERE p.deal_id = deals.id AND p.source_id = ? AND us.user_id = ? AND us.enabled = 1)`
 )
 
-// loadDeals runs one of the two deal queries above for the last 7 days, with arg as its second argument.
-func (r *Radar) loadDeals(ctx context.Context, query string, now time.Time, arg int64) ([]dealRow, error) {
-	rows, err := r.DB.QueryContext(ctx, query, now.Add(-rematchWindow).Format(timeLayout), arg)
+// loadDeals runs one of the two deal queries above for the last 7 days, with args after the date.
+func (r *Radar) loadDeals(ctx context.Context, query string, now time.Time, args ...any) ([]dealRow, error) {
+	rows, err := r.DB.QueryContext(ctx, query, append([]any{now.Add(-rematchWindow).Format(timeLayout)}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load deals: %w", err)
 	}
@@ -209,7 +210,7 @@ func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 
 // RematchSource matches the recent deals that a source has posted against the topics of one person, who has just
 // started following it or switched it on, and pushes what is pending with the usual rules. Paused topics are left
-// alone.
+// alone, and so is a person who does not follow the source with the switch on.
 func (r *Radar) RematchSource(ctx context.Context, userID, sourceID int64) error {
 	if userID <= 0 {
 		return nil // owner 0 would mean every account
@@ -228,7 +229,7 @@ func (r *Radar) RematchSource(ctx context.Context, userID, sourceID int64) error
 		return nil
 	}
 	now := r.now().UTC()
-	deals, err := r.loadDeals(ctx, dealsOfSource, now, sourceID)
+	deals, err := r.loadDeals(ctx, dealsOfSource, now, sourceID, userID)
 	if err != nil {
 		return err
 	}

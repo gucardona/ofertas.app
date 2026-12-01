@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -216,7 +217,12 @@ func (e *env) addUser(t *testing.T, name, email, pushTopic string) int64 {
 		t.Fatal(err)
 	}
 	id, _ := res.LastInsertId()
+	handles := make([]string, 0, len(e.sources))
 	for handle := range e.sources {
+		handles = append(handles, handle)
+	}
+	sort.Strings(handles) // a stable order, so a failing run can be repeated
+	for _, handle := range handles {
 		e.setFollow(t, id, handle, 1)
 	}
 	return id
