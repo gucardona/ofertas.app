@@ -26,6 +26,7 @@ type settingsBody struct {
 	ReviewCallsToday int     `json:"review_calls_today"`
 	ReviewDailyCap   int     `json:"review_daily_cap"`
 	DigestConfigured bool    `json:"digest_configured"`
+	EndedTTLDays     int     `json:"ended_ttl_days"`
 }
 
 // errorBody is the error format of every API failure.
@@ -53,7 +54,7 @@ func TestDefaults(t *testing.T) {
 	}
 	out.PushTopic = nil
 	want := settingsBody{DigestEnabled: true, DigestHour: 20, AccountEmail: "ana@example.com", NtfyServer: "https://ntfy.test",
-		ReviewDailyCap: 60}
+		ReviewDailyCap: 60, EndedTTLDays: 3}
 	if out != want {
 		t.Fatalf("settings = %+v, want %+v", out, want)
 	}
@@ -98,6 +99,50 @@ func TestUpdateValidation(t *testing.T) {
 	}
 	if got := ana.Status("PUT", "/api/settings", map[string]any{"review_daily_cap": 5}); got != 400 {
 		t.Errorf("unknown field: status %d, want 400", got)
+	}
+}
+
+// TestEndedTTLDays checks the ended-deal limit: 3 days by default, saved with the other settings, 0 allowed (never
+// hide), a field left out keeps it, and it belongs to each person.
+func TestEndedTTLDays(t *testing.T) {
+	app, ana := newApp(t, nil)
+	bia := app.SecondUser()
+	var out settingsBody
+	ana.Do("PUT", "/api/settings", map[string]any{"ended_ttl_days": 15}, 200, &out)
+	if out.EndedTTLDays != 15 {
+		t.Fatalf("after update: ended_ttl_days = %d, want 15", out.EndedTTLDays)
+	}
+	ana.Do("PUT", "/api/settings", map[string]any{"digest_hour": 9}, 200, &out)
+	if out.EndedTTLDays != 15 {
+		t.Errorf("a field left out changed the limit to %d", out.EndedTTLDays)
+	}
+	ana.Do("PUT", "/api/settings", map[string]any{"ended_ttl_days": 0}, 200, &out)
+	ana.Do("GET", "/api/settings", nil, 200, &out)
+	if out.EndedTTLDays != 0 {
+		t.Errorf("stored limit = %d, want 0 (never hide)", out.EndedTTLDays)
+	}
+	bia.Do("GET", "/api/settings", nil, 200, &out)
+	if out.EndedTTLDays != 3 {
+		t.Errorf("Bia's limit = %d, want her own default 3", out.EndedTTLDays)
+	}
+}
+
+// TestEndedTTLDaysValidation checks that a limit outside 0 to 30 is a field error and changes nothing.
+func TestEndedTTLDaysValidation(t *testing.T) {
+	_, ana := newApp(t, nil)
+	for _, days := range []int{-1, 31} {
+		var out errorBody
+		if got := ana.DoRaw("PUT", "/api/settings", map[string]any{"ended_ttl_days": days}, &out); got != 400 {
+			t.Fatalf("days %d: status %d, want 400", days, got)
+		}
+		if out.Error.Fields["ended_ttl_days"] != "Escolha entre 0 e 30 dias." {
+			t.Errorf("days %d: error = %+v", days, out.Error)
+		}
+	}
+	var got settingsBody
+	ana.Do("GET", "/api/settings", nil, 200, &got)
+	if got.EndedTTLDays != 3 {
+		t.Errorf("limit = %d after refused updates, want 3", got.EndedTTLDays)
 	}
 }
 

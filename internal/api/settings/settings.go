@@ -20,6 +20,8 @@ import (
 const (
 	// maxDigestTo is the longest e-mail address, in bytes, that RFC 5321 allows.
 	maxDigestTo = 254
+	// maxEndedTTLDays is the longest time limit for an ended deal, the 30 days housekeeping keeps a deal.
+	maxEndedTTLDays = 30
 	// testLimit is how many test sends and code rotations one person may do per testWindow.
 	testLimit = 3
 	// testWindow is the period testLimit counts over.
@@ -77,6 +79,8 @@ type settingsDTO struct {
 	ReviewCallsToday int     `json:"review_calls_today"`
 	ReviewDailyCap   int     `json:"review_daily_cap"`
 	DigestConfigured bool    `json:"digest_configured"`
+	// EndedTTLDays is how many days an ended deal stays in the caller's list; 0 means never hide it.
+	EndedTTLDays int `json:"ended_ttl_days"`
 }
 
 // read returns the settings of the account userID.
@@ -87,8 +91,8 @@ func (h *Handler) read(ctx context.Context, userID int64) (settingsDTO, error) {
 	}
 	var topic sql.NullString
 	err := h.DB.QueryRowContext(ctx,
-		`SELECT digest_enabled, digest_hour, digest_to, email, push_topic FROM users WHERE id = ?`, userID).
-		Scan(&out.DigestEnabled, &out.DigestHour, &out.DigestTo, &out.AccountEmail, &topic)
+		`SELECT digest_enabled, digest_hour, digest_to, email, push_topic, ended_ttl_days FROM users WHERE id = ?`, userID).
+		Scan(&out.DigestEnabled, &out.DigestHour, &out.DigestTo, &out.AccountEmail, &topic, &out.EndedTTLDays)
 	if err != nil {
 		return out, err
 	}
@@ -112,18 +116,22 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// put changes the caller's digest settings; a field left out is kept as it is.
+// put changes the caller's digest settings and ended-deal limit; a field left out is kept as it is.
 func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		DigestEnabled *bool   `json:"digest_enabled"`
 		DigestHour    *int    `json:"digest_hour"`
 		DigestTo      *string `json:"digest_to"`
+		EndedTTLDays  *int    `json:"ended_ttl_days"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
 	if in.DigestHour != nil && (*in.DigestHour < 0 || *in.DigestHour > 23) {
 		return httpx.ValidationError(map[string]string{"digest_hour": "Escolha uma hora entre 0 e 23."})
+	}
+	if in.EndedTTLDays != nil && (*in.EndedTTLDays < 0 || *in.EndedTTLDays > maxEndedTTLDays) {
+		return httpx.ValidationError(map[string]string{"ended_ttl_days": "Escolha entre 0 e 30 dias."})
 	}
 	var digestTo *string
 	if in.DigestTo != nil {
@@ -137,8 +145,8 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	err := h.InTx(r.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(r.Context(),
 			`UPDATE users SET digest_enabled = COALESCE(?, digest_enabled), digest_hour = COALESCE(?, digest_hour),
-			        digest_to = COALESCE(?, digest_to) WHERE id = ?`,
-			in.DigestEnabled, in.DigestHour, digestTo, userID)
+			        digest_to = COALESCE(?, digest_to), ended_ttl_days = COALESCE(?, ended_ttl_days) WHERE id = ?`,
+			in.DigestEnabled, in.DigestHour, digestTo, in.EndedTTLDays, userID)
 		return err
 	})
 	if err != nil {
