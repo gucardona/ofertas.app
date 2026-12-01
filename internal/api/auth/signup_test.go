@@ -14,6 +14,7 @@ import (
 	"ofertas/internal/api/apitest"
 	"ofertas/internal/api/auth"
 	"ofertas/internal/api/httpx"
+	"ofertas/internal/config"
 )
 
 func TestRegistrationMode(t *testing.T) {
@@ -107,11 +108,40 @@ func TestLaterAccountsNeedTheInviteCode(t *testing.T) {
 	}
 }
 
+func TestSameEmailInAnotherCaseIsAConflictAndKeepsTheInvite(t *testing.T) {
+	app := apitest.New(t)
+	app.Register("Ana", "ana@example.com")
+	code := app.NewInvite()
+	if status, _ := signUp(app, "ANA@Example.com ", code); status != http.StatusConflict {
+		t.Fatalf("same e-mail, other case and padding: status %d, want 409", status)
+	}
+	if status, _ := signUp(app, "bia@example.com", code); status != http.StatusCreated {
+		t.Fatalf("the same invite for another e-mail: status %d, want 201", status)
+	}
+}
+
 func TestSignupIsClosedWithoutACode(t *testing.T) {
 	app := apitest.New(t)
 	app.Register("Ana", "ana@example.com")
 	if status, _ := signUp(app, "bia@example.com", "anything-at-all"); status != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", status)
+	}
+}
+
+func TestTheOldFixedInviteCodeOpensNothing(t *testing.T) {
+	cfg, err := config.Load(func(k string) string {
+		if k == "OFERTAS_INVITE_CODE" {
+			return "open-sesame-42"
+		}
+		return ""
+	})
+	if err != nil || !cfg.InviteCodeIgnored {
+		t.Fatalf("config: %v, ignored = %v", err, cfg.InviteCodeIgnored)
+	}
+	app := apitest.New(t)
+	app.Register("Ana", "ana@example.com")
+	if status, _ := signUp(app, "bia@example.com", "open-sesame-42"); status != http.StatusForbidden {
+		t.Fatalf("status %d, want 403: only a code made by `ofertas invite` signs anyone up", status)
 	}
 }
 
@@ -212,12 +242,45 @@ func TestEveryNewAccountGetsItsOwnPushTopic(t *testing.T) {
 	}
 }
 
+// moduleRoot returns the directory that holds go.mod, found by walking up from the test's directory.
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found above the test directory")
+		}
+		dir = parent
+	}
+}
+
 func TestOnlySignupWritesIsAdmin(t *testing.T) {
-	write := regexp.MustCompile(`(?i)is_admin\s*=[^=]|\bis_admin\b[^;]*\bVALUES\b|INSERT\s+INTO\s+users\s*\([^)]*\bis_admin\b`)
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+	// Only writes count: `SET ... is_admin =` and an INSERT that lists the column. Reads such as
+	// `WHERE is_admin = 1` are fine.
+	write := regexp.MustCompile("(?is)\\bSET\\b[^;`\"]*\\bis_admin\\s*=|INSERT\\s+(?:OR\\s+\\w+\\s+)?INTO\\s+\\w+\\s*\\([^)]*\\bis_admin\\b")
+	root := moduleRoot(t)
+	scanned := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
 			return err
 		}
+		if d.IsDir() {
+			if n := d.Name(); n == "node_modules" || n == ".git" || n == "data" || n == "e2e-data" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		scanned++
 		if filepath.Base(path) == "signup.go" && filepath.Base(filepath.Dir(path)) == "auth" {
 			return nil
 		}
@@ -232,5 +295,18 @@ func TestOnlySignupWritesIsAdmin(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scanned < 30 {
+		t.Fatalf("scanned only %d Go files: the walk does not cover the module", scanned)
+	}
+	// the pattern itself must tell a write from a read
+	for q, want := range map[string]bool{
+		"UPDATE users SET is_admin = 1": true, "UPDATE users SET name = ?,\n is_admin = ?": true,
+		"INSERT INTO users (name, is_admin) VALUES": true, "SELECT id FROM users WHERE is_admin = 1": false,
+		"SELECT is_admin FROM users": false,
+	} {
+		if got := write.MatchString(q); got != want {
+			t.Errorf("pattern on %q = %v, want %v", q, got, want)
+		}
 	}
 }

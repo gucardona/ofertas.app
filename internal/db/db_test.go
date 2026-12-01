@@ -588,6 +588,31 @@ func TestMigration0005OnAnEmptyDatabase(t *testing.T) {
 	}
 }
 
+// TestMigration0005TopicsWithoutUsersStayUnowned checks a v4 database that has topics but no account yet: the topics
+// stay without an owner (the first person to sign up does not inherit them) and nobody is made administrator.
+func TestMigration0005TopicsWithoutUsersStayUnowned(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV4(t, path)
+	mustExec(t, d, `INSERT INTO topics (id, name) VALUES (1, 'TV'), (2, 'Geladeira')`)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != len(shipped)+1 {
+		t.Errorf("user_version = %d, want %d", v, len(shipped)+1)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM topics WHERE user_id IS NULL`); n != 2 {
+		t.Errorf("%d unowned topics, want 2", n)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM users`) + count(t, d, `SELECT COUNT(*) FROM users WHERE is_admin = 1`); n != 0 {
+		t.Errorf("no account should exist, found %d rows", n)
+	}
+}
+
 // TestTopicOwnerIsDeletedWithTheUser checks that topics.user_id cascades, so removing a person removes their topics.
 func TestTopicOwnerIsDeletedWithTheUser(t *testing.T) {
 	d := openTemp(t)

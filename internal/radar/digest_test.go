@@ -338,6 +338,14 @@ func TestDigestOncePerUser(t *testing.T) {
 	e, bia := digestPair(t)
 	exec(t, e.db, `UPDATE users SET digest_hour = 20 WHERE id = 1`)
 	exec(t, e.db, `UPDATE users SET digest_hour = 13, digest_to = 'compras@example.com' WHERE id = ?`, bia)
+	// Cris has turned the digest off; her hour is Bia's hour, and she has a match waiting
+	cris := e.addUser(t, "Cris", "cris@example.com", "")
+	e.addTopicFor(t, cris, "TV da Cris", false, false, 0, "oled")
+	e.run(t)
+	exec(t, e.db, `UPDATE users SET digest_hour = 13, digest_enabled = 0 WHERE id = ?`, cris)
+	if n := count(t, e.db, `SELECT COUNT(*) FROM matches m JOIN topics t ON t.id = m.topic_id WHERE t.name = 'TV da Cris'`); n != 1 {
+		t.Fatalf("Cris has %d matches, the test needs 1", n)
+	}
 
 	now := _now.Add(time.Hour) // 13:00 BRT: Bia's hour, not Ana's
 	e.Now = func() time.Time { return now }
@@ -358,6 +366,9 @@ func TestDigestOncePerUser(t *testing.T) {
 	}
 	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = ?`, bia); got != "2026-11-30" {
 		t.Errorf("Bia's digest_last_sent = %q, want 2026-11-30", got)
+	}
+	if got := str(t, e.db, `SELECT digest_last_sent FROM users WHERE id = ?`, cris); got != "" {
+		t.Errorf("Cris turned the digest off but her digest_last_sent = %q, want empty", got)
 	}
 
 	now = _now.Add(8 * time.Hour) // 20:00 BRT: Ana's hour; Bia already had her day

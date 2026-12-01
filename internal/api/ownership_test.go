@@ -160,8 +160,20 @@ func TestSecondUserCannotReachTheFirstUsersData(t *testing.T) {
 		{name: "review state", method: "GET", path: "/api/review", want: 200},
 		{name: "get settings", method: "GET", path: "/api/settings", want: 200,
 			check: func(t *testing.T, _ ownedApp, raw []byte) {
-				if s := string(raw); strings.Contains(s, "ana") {
-					t.Errorf("the second account's settings show the first account's data: %s", s)
+				var got struct {
+					PushTopic    *string `json:"push_topic"`
+					DigestTo     string  `json:"digest_to"`
+					DigestHour   int     `json:"digest_hour"`
+					AccountEmail string  `json:"account_email"`
+				}
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.PushTopic == nil || *got.PushTopic == "ana-secret-push-code" {
+					t.Errorf("push_topic = %v, want the second account's own code", got.PushTopic)
+				}
+				if got.DigestTo != "" || got.DigestHour != 20 || got.AccountEmail != "segunda@example.com" {
+					t.Errorf("settings show another account's data: digest_to %q, hour %d, e-mail %q", got.DigestTo, got.DigestHour, got.AccountEmail)
 				}
 			}},
 		{name: "put settings", method: "PUT", path: "/api/settings", body: map[string]any{"digest_enabled": false, "digest_hour": 9, "digest_to": "bia@outro.example"}, want: 200},
