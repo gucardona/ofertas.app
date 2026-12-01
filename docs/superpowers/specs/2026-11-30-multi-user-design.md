@@ -241,6 +241,6 @@ removed person who tries to sign in sees the generic "e-mail ou senha incorretos
    adicionar", the new radar matching rule.
 3. **Stage 3 (PR C):** "Pessoas" (list and remove), `GET/DELETE /api/users`.
 
-Nobody besides Gustavo should be invited until stage 2 is deployed, since until then a new account would share his sources.
+Stage 2 is implemented on branch `feat/user-sources` (PR B), so nobody has to wait to be invited once it is deployed.
 
 Out of scope: per-user fetch now limits, per-user Claude caps, password reset, e-mail verification, deleting channels nobody follows from the catalog, a QR code.

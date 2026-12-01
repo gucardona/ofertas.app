@@ -51,7 +51,7 @@ It prints a single line, for example `Código: K3J9-XQ2M-7PRT (vale até 15/11/2
 
 `OFERTAS_INVITE_CODE` (a fixed code anyone holding it could reuse) is ignored: the service starts, logs one warning (`OFERTAS_INVITE_CODE is ignored; make invites with sudo ofertas-invite`) and the variable opens nothing. **Remove the line** from the file and use `sudo ofertas-invite` instead.
 
-**Before inviting anyone:** do not invite anyone until per-person sources (stage 2) are deployed. Until then a new account shares the sources, and so shares the first account's list. Only the administrator can change the sources in the meantime; everyone can read them.
+**Sources.** Each account follows its own sources, and a new account follows the five that ship. See "Deploying per-person sources" below.
 
 **First deploy on an empty database.** The first visitor who signs up becomes the administrator, so open the app and create the account right after the first deploy. At the next start the service copies `OFERTAS_DIGEST_TO` into that account. Sign-up gives that account a random push code of its own; `OFERTAS_NTFY_TOPIC` reaches only an account that already exists (the upgrade path), so on a fresh install it changes nothing. The digest is on by default and goes to the sign-up address, which is not verified.
 
@@ -77,6 +77,16 @@ What changes at the next deploy:
 - The digest is on when the three `OFERTAS_SMTP_*` settings are set.
 
 **Rollback caveat.** The previous binary refuses a database whose version is newer than it knows, so it cannot run on version 5. Rolling back the release is not enough: stop the service, restore `ofertas.db.pre-v4.bak` over the database and deploy the previous release. Everything written after the deploy is lost. The header of `0005_users.sql` also lists a manual rollback for a database with no other accounts. Do not run any of this without checking first; it touches the production database.
+
+## Deploying per-person sources (migration 0006)
+
+What changes at the next deploy:
+
+- Migration `0006_user_sources.sql` runs on start. Before it, the server saves `ofertas.db.pre-v5.bak` next to the database.
+- It creates `user_sources` (who follows which source, and whether the switch is on) and adds `sources.is_default`, set for the five sources that ship. Every existing account follows every existing source, with the switch copied from `sources.enabled`, so nothing changes for the accounts that exist. `sources.enabled` is no longer read.
+- From then on a source is fetched while at least one follower has it on, and any account can add, switch and unfollow its own channels. Source writes no longer need the administrator.
+
+**Rollback.** The previous binary refuses a database at version 6. Stop the service, restore `ofertas.db.pre-v5.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0006_user_sources.sql` gives the manual way: `DROP TABLE user_sources; ALTER TABLE sources DROP COLUMN is_default; PRAGMA user_version = 5;`, then the previous release. The previous release reads `sources.enabled` again, which still holds the values from before the deploy, and it lists every channel in the catalog, the ones people added included. Do not run any of this without checking first; it touches the production database.
 
 ## 3. systemd
 
