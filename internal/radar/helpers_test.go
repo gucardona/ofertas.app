@@ -40,11 +40,14 @@ type fakeSource struct {
 	posts []source.Post
 	err   error
 	got   string
+	// calls counts the fetches.
+	calls int
 }
 
 // Fetch records lastPostID and returns the canned answer.
 func (f *fakeSource) Fetch(_ context.Context, lastPostID string) ([]source.Post, error) {
 	f.got = lastPostID
+	f.calls++
 	return f.posts, f.err
 }
 
@@ -123,7 +126,7 @@ func (f *fakeMailer) Send(to, subject, htmlBody, textBody string) error {
 	return nil
 }
 
-// env is a Radar over a real database with every seeded source disabled.
+// env is a Radar over a real database where nobody follows any source until a test says so.
 type env struct {
 	*Radar
 	db      *sql.DB
@@ -142,7 +145,6 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	e := &env{db: d, sources: map[string]*fakeSource{}, push: &fakePusher{}, mail: &fakeMailer{}}
-	exec(t, d, `UPDATE sources SET enabled = 0`)
 	exec(t, d, `INSERT INTO users (id, name, email, password_hash, push_topic) VALUES (1, 'Ana', 'ana@example.com', 'x', 'topic-ana')`)
 	e.userID = 1
 	e.Radar = &Radar{
@@ -163,13 +165,36 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// addSource enables the seeded source with the given handle and gives it fake posts.
+// addSource gives the seeded source with the given handle fake posts and makes every account that exists now
+// follow it with the switch on. A test that wants one account out follows with setFollow.
 func (e *env) addSource(t *testing.T, handle string, posts ...source.Post) *fakeSource {
 	t.Helper()
-	exec(t, e.db, `UPDATE sources SET enabled = 1 WHERE handle = ?`, handle)
+	exec(t, e.db, `INSERT OR REPLACE INTO user_sources (user_id, source_id, enabled)
+		SELECT u.id, s.id, 1 FROM users u, sources s WHERE s.handle = ?`, handle)
 	f := &fakeSource{posts: posts}
 	e.sources[handle] = f
 	return f
+}
+
+// setFollow makes the account follow the source with the switch on (1) or off (0), or unfollow it (-1).
+func (e *env) setFollow(t *testing.T, user int64, handle string, enabled int) {
+	t.Helper()
+	exec(t, e.db, `DELETE FROM user_sources WHERE user_id = ? AND source_id = (SELECT id FROM sources WHERE handle = ?)`, user, handle)
+	if enabled < 0 {
+		return
+	}
+	exec(t, e.db, `INSERT INTO user_sources (user_id, source_id, enabled) SELECT ?, id, ? FROM sources WHERE handle = ?`,
+		user, enabled, handle)
+}
+
+// addDeal inserts a deal first seen at seen and a post of it from the source with the given handle.
+func (e *env) addDeal(t *testing.T, key, title, handle, seen string) {
+	t.Helper()
+	exec(t, e.db, `INSERT INTO deals (product_key, title, url, price_cents, first_seen_at) VALUES (?, ?, 'https://x/', 700000, ?)`,
+		key, title, seen)
+	exec(t, e.db, `INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at, seen_at)
+		VALUES ((SELECT id FROM deals WHERE product_key = ?), (SELECT id FROM sources WHERE handle = ?), ?, 'https://x/', ?, ?)`,
+		key, handle, key, seen, seen)
 }
 
 // addTopic inserts a topic with an "all" term list and returns its id.
@@ -178,7 +203,8 @@ func (e *env) addTopic(t *testing.T, name string, urgent, paused bool, maxPrice 
 	return e.addTopicFor(t, e.userID, name, urgent, paused, maxPrice, all...)
 }
 
-// addUser inserts another account; pushTopic "" means none. It returns the account id.
+// addUser inserts another account that follows every source added so far; pushTopic "" means no push topic. It
+// returns the account id.
 func (e *env) addUser(t *testing.T, name, email, pushTopic string) int64 {
 	t.Helper()
 	var topic any
@@ -190,6 +216,9 @@ func (e *env) addUser(t *testing.T, name, email, pushTopic string) int64 {
 		t.Fatal(err)
 	}
 	id, _ := res.LastInsertId()
+	for handle := range e.sources {
+		e.setFollow(t, id, handle, 1)
+	}
 	return id
 }
 

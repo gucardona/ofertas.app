@@ -27,10 +27,8 @@ func TestRematch(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
-			insert := func(key, title, seen string) {
-				exec(t, e.db, `INSERT INTO deals (product_key, title, url, price_cents, first_seen_at)
-					VALUES (?, ?, 'https://x/', 700000, ?)`, key, title, seen)
-			}
+			e.addSource(t, "vrlofertas")
+			insert := func(key, title, seen string) { e.addDeal(t, key, title, "vrlofertas", seen) }
 			insert("k0", "TV LG OLED C6 nova", "2026-11-30T12:00:00Z") // 3 h before _now: pushed
 			insert("k1", "TV LG OLED C6", "2026-11-29T10:00:00Z")      // 29 h: matched, too old to push
 			insert("k2", "Monitor OLED", "2026-11-24T16:00:00Z")
@@ -57,9 +55,9 @@ func TestRematch(t *testing.T) {
 func TestRematchTopicChanges(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	exec(t, e.db, `INSERT INTO deals (product_key, title, url, first_seen_at) VALUES
-		('k1', 'TV LG OLED C6', 'https://x/1', '2026-11-30T10:00:00Z'),
-		('k2', 'TV LG OLED G5', 'https://x/2', '2026-11-30T10:00:00Z')`)
+	e.addSource(t, "vrlofertas")
+	e.addDeal(t, "k1", "TV LG OLED C6", "vrlofertas", "2026-11-30T10:00:00Z")
+	e.addDeal(t, "k2", "TV LG OLED G5", "vrlofertas", "2026-11-30T10:00:00Z")
 	topic := e.addTopic(t, "TV", false, false, 0, "oled")
 	if err := e.Rematch(context.Background(), topic); err != nil {
 		t.Fatal(err)
@@ -83,8 +81,8 @@ func TestRematchTopicChanges(t *testing.T) {
 func TestManualVerdictSurvivesTheRules(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	exec(t, e.db, `INSERT INTO deals (product_key, title, url, first_seen_at) VALUES ('k1', 'TV LG OLED C6', 'https://x/1', ?)`,
-		_now.Add(-time.Hour).Format(timeLayout))
+	e.addSource(t, "vrlofertas")
+	e.addDeal(t, "k1", "TV LG OLED C6", "vrlofertas", _now.Add(-time.Hour).Format(timeLayout))
 	topic := e.addTopic(t, "TV", false, false, 0, "oled", "c6", "lg", "evo") // 3 of 4 terms: maybe
 	if err := e.Rematch(context.Background(), topic); err != nil {
 		t.Fatal(err)

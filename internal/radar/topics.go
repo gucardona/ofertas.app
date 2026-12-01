@@ -19,6 +19,7 @@ var ErrNoTopic = errors.New("radar: topic not found")
 // topic is a topic with the rules the matcher needs.
 type topic struct {
 	id     int64
+	owner  int64 // the account that owns it; 0 when it has none
 	name   string
 	urgent bool
 	paused bool
@@ -28,7 +29,7 @@ type topic struct {
 // loadTopics returns every topic with its terms, or only the topic with the given id when id is not zero.
 func (r *Radar) loadTopics(ctx context.Context, id int64) ([]topic, error) {
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, name, urgent, paused, COALESCE(max_price_cents, 0) FROM topics WHERE ? = 0 OR id = ? ORDER BY id`, id, id)
+		`SELECT id, COALESCE(user_id, 0), name, urgent, paused, COALESCE(max_price_cents, 0) FROM topics WHERE ? = 0 OR id = ? ORDER BY id`, id, id)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load topics: %w", err)
 	}
@@ -36,7 +37,7 @@ func (r *Radar) loadTopics(ctx context.Context, id int64) ([]topic, error) {
 	byID := map[int64]int{}
 	for rows.Next() {
 		var t topic
-		if err := rows.Scan(&t.id, &t.name, &t.urgent, &t.paused, &t.rules.MaxPrice); err != nil {
+		if err := rows.Scan(&t.id, &t.owner, &t.name, &t.urgent, &t.paused, &t.rules.MaxPrice); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("radar: scan topic: %w", err)
 		}
@@ -106,11 +107,76 @@ func upsertMatch(ctx context.Context, q execer, dealID, topicID int64, v match.V
 	return nil
 }
 
+// dealRow is a deal as the matcher reads it.
+type dealRow struct {
+	id    int64
+	title string
+	price int64
+}
+
+const (
+	// dealsOfFollowedSources selects the deals first seen since the first argument that a source the person in the
+	// second argument follows with the switch on has posted.
+	dealsOfFollowedSources = `SELECT id, title, COALESCE(price_cents, 0) FROM deals WHERE first_seen_at >= ?
+		AND EXISTS (SELECT 1 FROM deal_posts p JOIN user_sources us ON us.source_id = p.source_id
+		            WHERE p.deal_id = deals.id AND us.user_id = ? AND us.enabled = 1)`
+	// dealsOfSource selects the deals first seen since the first argument that the source in the second argument
+	// has posted.
+	dealsOfSource = `SELECT id, title, COALESCE(price_cents, 0) FROM deals WHERE first_seen_at >= ?
+		AND EXISTS (SELECT 1 FROM deal_posts p WHERE p.deal_id = deals.id AND p.source_id = ?)`
+)
+
+// loadDeals runs one of the two deal queries above for the last 7 days, with arg as its second argument.
+func (r *Radar) loadDeals(ctx context.Context, query string, now time.Time, arg int64) ([]dealRow, error) {
+	rows, err := r.DB.QueryContext(ctx, query, now.Add(-rematchWindow).Format(timeLayout), arg)
+	if err != nil {
+		return nil, fmt.Errorf("radar: load deals: %w", err)
+	}
+	var deals []dealRow
+	for rows.Next() {
+		var d dealRow
+		if err := rows.Scan(&d.id, &d.title, &d.price); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("radar: scan deal: %w", err)
+		}
+		deals = append(deals, d)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("radar: load deals: %w", err)
+	}
+	return deals, nil
+}
+
+// matchDeals records the rules verdict of each topic about each deal in one transaction, then pushes what is
+// pending, as a fetch round does. A failed push is logged, not returned, and the next round retries it.
+func (r *Radar) matchDeals(ctx context.Context, now time.Time, topics []topic, deals []dealRow) error {
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("radar: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	stamp := now.Format(timeLayout)
+	for _, t := range topics {
+		for _, d := range deals {
+			if err := upsertMatch(ctx, tx, d.id, t.id, match.Match(t.rules, d.title, d.price), stamp); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("radar: commit: %w", err)
+	}
+	if err := r.NotifyPending(ctx); err != nil && ctx.Err() == nil {
+		r.Log.Error("push after rematch", "err", err)
+	}
+	return nil
+}
+
 // Rematch matches the deals first seen in the last 7 days against one topic, after it was created or edited, and
 // then pushes what is pending, as a fetch round does: for an urgent topic, the "yes" matches of deals first seen in
-// the last 24 hours that were not pushed before. Every new "yes" also goes to the next digest. A paused topic is
-// left alone. A failed push is logged, not returned, and the next round retries it. It returns ErrNoTopic when the
-// topic does not exist.
+// the last 24 hours that were not pushed before. Every new "yes" also goes to the next digest. Only deals that a
+// source its owner follows with the switch on has posted are considered. A paused topic is left alone. A failed
+// push is logged, not returned, and the next round retries it. It returns ErrNoTopic when the topic does not exist.
 func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 	topics, err := r.loadTopics(ctx, topicID)
 	if err != nil {
@@ -123,48 +189,35 @@ func (r *Radar) Rematch(ctx context.Context, topicID int64) error {
 	if t.paused {
 		return nil
 	}
-
 	now := r.now().UTC()
-	type deal struct {
-		id    int64
-		title string
-		price int64
-	}
-	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, title, COALESCE(price_cents, 0) FROM deals WHERE first_seen_at >= ?`,
-		now.Add(-rematchWindow).Format(timeLayout))
+	deals, err := r.loadDeals(ctx, dealsOfFollowedSources, now, t.owner)
 	if err != nil {
-		return fmt.Errorf("radar: load deals: %w", err)
+		return err
 	}
-	var deals []deal
-	for rows.Next() {
-		var d deal
-		if err := rows.Scan(&d.id, &d.title, &d.price); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("radar: scan deal: %w", err)
-		}
-		deals = append(deals, d)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("radar: load deals: %w", err)
-	}
+	return r.matchDeals(ctx, now, topics, deals)
+}
 
-	tx, err := r.DB.BeginTx(ctx, nil)
+// RematchSource matches the recent deals that a source has posted against the topics of one person, who has just
+// started following it or switched it on, and pushes what is pending with the usual rules. Paused topics are left
+// alone.
+func (r *Radar) RematchSource(ctx context.Context, userID, sourceID int64) error {
+	all, err := r.loadTopics(ctx, 0)
 	if err != nil {
-		return fmt.Errorf("radar: begin: %w", err)
+		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	stamp := now.Format(timeLayout)
-	for _, d := range deals {
-		if err := upsertMatch(ctx, tx, d.id, t.id, match.Match(t.rules, d.title, d.price), stamp); err != nil {
-			return err
+	var topics []topic
+	for _, t := range all {
+		if t.owner == userID && !t.paused {
+			topics = append(topics, t)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("radar: commit: %w", err)
+	if len(topics) == 0 {
+		return nil
 	}
-	if err := r.NotifyPending(ctx); err != nil && ctx.Err() == nil {
-		r.Log.Error("push after rematch", "err", err)
+	now := r.now().UTC()
+	deals, err := r.loadDeals(ctx, dealsOfSource, now, sourceID)
+	if err != nil {
+		return err
 	}
-	return nil
+	return r.matchDeals(ctx, now, topics, deals)
 }
