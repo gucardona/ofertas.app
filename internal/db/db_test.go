@@ -107,8 +107,8 @@ func TestOpenCreatesFullSchema(t *testing.T) {
 			t.Errorf("index %s missing", index)
 		}
 	}
-	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 7 {
-		t.Errorf("user_version = %d, want latest %d (7)", v, latestVersion())
+	if v := count(t, d, `PRAGMA user_version`); v != latestVersion() || v != 8 {
+		t.Errorf("user_version = %d, want latest %d (8)", v, latestVersion())
 	}
 	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('deals') WHERE name = 'image_url'`); n != 1 {
 		t.Error("deals.image_url missing on a new database")
@@ -854,7 +854,7 @@ func TestMigration0007EndedTTL(t *testing.T) {
 	mustExec(t, d, `INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (1, 'k', 'TV', 'https://x/1', '2026-11-30T10:00:00Z')`)
 	_ = d.Close()
 
-	_migrations = shipped
+	_migrations = shipped[:6]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -900,7 +900,7 @@ func TestMigration0007RollbackSQLWorks(t *testing.T) {
 	d := openAtV6(t, path)
 	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
 	_ = d.Close()
-	_migrations = shipped
+	_migrations = shipped[:6]
 	d, err := Open(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -929,5 +929,98 @@ func TestMigration0007RollbackSQLWorks(t *testing.T) {
 	defer func() { _ = d.Close() }()
 	if v := count(t, d, `PRAGMA user_version`); v != 7 {
 		t.Errorf("user_version = %d after migrating again, want 7", v)
+	}
+}
+
+// openAtV7 builds a database as production was before migration 0008: the shipped migrations 0002 to 0007 applied.
+func openAtV7(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	swapMigrations(t, _migrations[:6])
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 7 {
+		t.Fatalf("user_version = %d, want 7", v)
+	}
+	return d
+}
+
+// TestMigration0008MinPrice checks the minimum-price migration on a v7 database: existing topics have no minimum,
+// a minimum must be above zero, and a copy of the v7 database is saved.
+func TestMigration0008MinPrice(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV7(t, path)
+	mustExec(t, d, `INSERT INTO users (id, name, email, password_hash) VALUES (3, 'Gustavo', 'g@x', 'h')`)
+	mustExec(t, d, `INSERT INTO topics (id, name, path, max_price_cents, created_at, user_id) VALUES (1, 'PS5', 'ps5', 300000, '2026-12-01T10:00:00Z', 3)`)
+	_ = d.Close()
+
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 8 {
+		t.Errorf("user_version = %d, want 8", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM topics WHERE min_price_cents IS NULL AND max_price_cents = 300000`); n != 1 {
+		t.Errorf("%d topics kept with no minimum, want the 1 existing topic", n)
+	}
+	for _, bad := range []int{0, -1} {
+		if _, err := d.Exec(`UPDATE topics SET min_price_cents = ? WHERE id = 1`, bad); err == nil {
+			t.Errorf("min_price_cents = %d was accepted", bad)
+		}
+	}
+	if _, err := d.Exec(`UPDATE topics SET min_price_cents = 150000 WHERE id = 1`); err != nil {
+		t.Errorf("min_price_cents = 150000 refused: %v", err)
+	}
+	cp, err := sql.Open("sqlite", path+".pre-v7.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cp.Close() }()
+	if v := count(t, cp, `PRAGMA user_version`); v != 7 {
+		t.Errorf("copy user_version = %d, want 7", v)
+	}
+	if n := count(t, cp, `SELECT COUNT(*) FROM pragma_table_info('topics') WHERE name = 'min_price_cents'`); n != 0 {
+		t.Error("the copy already has topics.min_price_cents")
+	}
+}
+
+// TestMigration0008RollbackSQLWorks runs the rollback documented in the header of migration 0008: it must succeed,
+// put the version back to 7 and drop the column, and the migration must apply again afterwards.
+func TestMigration0008RollbackSQLWorks(t *testing.T) {
+	path := filepath.Join(testutil.TempDir(t), "t.db")
+	shipped := _migrations
+	d := openAtV7(t, path)
+	_ = d.Close()
+	_migrations = shipped
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	stmts := rollbackSQL(t)
+	if !strings.Contains(stmts, "DROP COLUMN min_price_cents") || !strings.Contains(stmts, "user_version = 7") {
+		t.Fatalf("rollback SQL = %q", stmts)
+	}
+	if _, err := d.Exec(stmts); err != nil {
+		t.Fatalf("the documented rollback fails: %v", err)
+	}
+	if v := count(t, d, `PRAGMA user_version`); v != 7 {
+		t.Errorf("user_version = %d after the rollback, want 7", v)
+	}
+	if n := count(t, d, `SELECT COUNT(*) FROM pragma_table_info('topics') WHERE name = 'min_price_cents'`); n != 0 {
+		t.Error("topics.min_price_cents still exists after the rollback")
+	}
+	_ = d.Close()
+	d, err = Open(path)
+	if err != nil {
+		t.Fatalf("migrating again after the rollback: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+	if v := count(t, d, `PRAGMA user_version`); v != 8 {
+		t.Errorf("user_version = %d after migrating again, want 8", v)
 	}
 }
