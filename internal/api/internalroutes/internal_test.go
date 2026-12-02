@@ -27,6 +27,7 @@ type pendingBody struct {
 		Topic struct {
 			Name          string   `json:"name"`
 			MaxPriceCents int64    `json:"max_price_cents"`
+			MinPriceCents int64    `json:"min_price_cents"`
 			All           []string `json:"all"`
 			Any           []string `json:"any"`
 			None          []string `json:"none"`
@@ -63,7 +64,7 @@ func at(ago time.Duration) string { return httpx.Stamp(now.Add(-ago)) }
 // previous one.
 func seed(app *apitest.App, n int) {
 	app.Exec(`INSERT INTO users (id, name, email, password_hash, push_topic) VALUES (9001, 'Dono', 'dono@example.com', 'x', 'topic-dono')`)
-	app.Exec(`INSERT INTO topics (id, name, max_price_cents, urgent, user_id) VALUES (1, 'TV LG C6', 600000, 1, 9001)`)
+	app.Exec(`INSERT INTO topics (id, name, max_price_cents, min_price_cents, urgent, user_id) VALUES (1, 'TV LG C6', 600000, 100000, 1, 9001)`)
 	app.Exec(`INSERT INTO topic_terms (topic_id, kind, term) VALUES
 		(1, 'all', 'oled'), (1, 'all', 'c6'), (1, 'any', '55'), (1, 'any', '65'), (1, 'none', 'nanocell')`)
 	for i := 1; i <= n; i++ {
@@ -136,7 +137,7 @@ func TestPendingPayloadAndIssuing(t *testing.T) {
 	}
 	p := out.Pairs[0]
 	if p.DealID != 1 || p.TopicID != 1 || p.Deal.Title != "TV LG OLED 1" || p.Deal.Store != "Amazon" || p.Deal.PriceCents != 500000 ||
-		p.Topic.Name != "TV LG C6" || p.Topic.MaxPriceCents != 600000 ||
+		p.Topic.Name != "TV LG C6" || p.Topic.MaxPriceCents != 600000 || p.Topic.MinPriceCents != 100000 ||
 		!reflect.DeepEqual(p.Topic.All, []string{"c6", "oled"}) || !reflect.DeepEqual(p.Topic.Any, []string{"55", "65"}) ||
 		!reflect.DeepEqual(p.Topic.None, []string{"nanocell"}) {
 		t.Fatalf("pair = %+v", p)

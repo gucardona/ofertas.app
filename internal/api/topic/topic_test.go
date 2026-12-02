@@ -19,6 +19,7 @@ type topicBody struct {
 	Name          string   `json:"name"`
 	Path          string   `json:"path"`
 	MaxPriceCents *int64   `json:"max_price_cents"`
+	MinPriceCents *int64   `json:"min_price_cents"`
 	Urgent        bool     `json:"urgent"`
 	Paused        bool     `json:"paused"`
 	All           []string `json:"all"`
@@ -51,11 +52,11 @@ func TestCreateListUpdateDelete(t *testing.T) {
 
 	var created topicBody
 	ana.Do("POST", "/api/topics", map[string]any{
-		"name": "  TV LG C6 ", "path": "Eletrônicos › TVs", "max_price_cents": 600000, "urgent": true,
+		"name": "  TV LG C6 ", "path": "Eletrônicos › TVs", "max_price_cents": 600000, "min_price_cents": 300000, "urgent": true,
 		"all": []string{"oled", " c6 ", "OLED", ""}, "any": []string{"55", "65"}, "none": []string{"nanocell"},
 	}, 201, &created)
 	if created.ID == 0 || created.Name != "TV LG C6" || created.Path != "Eletrônicos › TVs" || created.MaxPriceCents == nil ||
-		*created.MaxPriceCents != 600000 || !created.Urgent || created.Paused {
+		*created.MaxPriceCents != 600000 || created.MinPriceCents == nil || *created.MinPriceCents != 300000 || !created.Urgent || created.Paused {
 		t.Fatalf("created = %+v", created)
 	}
 	if want := []string{"c6", "oled"}; !reflect.DeepEqual(created.All, want) {
@@ -79,7 +80,7 @@ func TestCreateListUpdateDelete(t *testing.T) {
 	ana.Do("PUT", "/api/topics/"+itoa(created.ID), map[string]any{
 		"name": "TV LG", "paused": true, "any": []string{"c6"},
 	}, 200, &updated)
-	if updated.Name != "TV LG" || !updated.Paused || updated.Urgent || updated.MaxPriceCents != nil ||
+	if updated.Name != "TV LG" || !updated.Paused || updated.Urgent || updated.MaxPriceCents != nil || updated.MinPriceCents != nil ||
 		len(updated.All) != 0 || !reflect.DeepEqual(updated.Any, []string{"c6"}) || len(updated.None) != 0 {
 		t.Fatalf("updated = %+v (the update replaces every field)", updated)
 	}
@@ -118,6 +119,9 @@ func TestValidation(t *testing.T) {
 		{"long name", map[string]any{"name": string(long), "all": []string{"tv"}}, "name", "Use até 80 caracteres no nome."},
 		{"zero price", map[string]any{"name": "TV", "max_price_cents": 0, "all": []string{"tv"}}, "max_price_cents", "Use um preço maior que zero."},
 		{"negative price", map[string]any{"name": "TV", "max_price_cents": -5, "all": []string{"tv"}}, "max_price_cents", "Use um preço maior que zero."},
+		{"zero minimum", map[string]any{"name": "TV", "min_price_cents": 0, "all": []string{"tv"}}, "min_price_cents", "Use um preço maior que zero."},
+		{"negative minimum", map[string]any{"name": "TV", "min_price_cents": -5, "all": []string{"tv"}}, "min_price_cents", "Use um preço maior que zero."},
+		{"minimum above the maximum", map[string]any{"name": "TV", "min_price_cents": 500001, "max_price_cents": 500000, "all": []string{"tv"}}, "min_price_cents", "O preço mínimo não pode ser maior que o máximo."},
 		{"no terms", map[string]any{"name": "TV", "none": []string{"x"}}, "all", "Informe ao menos um termo em “Deve conter”."},
 		{"long term", map[string]any{"name": "TV", "all": []string{string(long)}}, "all", "Use até 60 caracteres em cada termo."},
 	}
@@ -276,4 +280,63 @@ func TestAPersonHasAtMostThirtyTopics(t *testing.T) {
 	bia.Do("POST", "/api/topics", map[string]any{"name": "Da Bia", "all": []string{"x"}}, 201, nil)
 	ana.Do("DELETE", "/api/topics/1", nil, 204, nil)
 	ana.Do("POST", "/api/topics", map[string]any{"name": "Agora cabe", "all": []string{"x"}}, 201, nil)
+}
+
+func TestMinimumPrice(t *testing.T) {
+	_, ana := newApp(t)
+	tests := []struct {
+		name string
+		min  any
+		max  any
+		want *int64
+	}{
+		{"minimum only", 200000, nil, price(200000)},
+		{"minimum equal to the maximum", 500000, 500000, price(500000)},
+		{"a window", 200000, 500000, price(200000)},
+		{"no minimum", nil, 500000, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := map[string]any{"name": "PS5", "min_price_cents": tt.min, "max_price_cents": tt.max, "all": []string{"ps5"}}
+			var created, updated topicBody
+			ana.Do("POST", "/api/topics", body, 201, &created)
+			if !reflect.DeepEqual(created.MinPriceCents, tt.want) {
+				t.Errorf("created minimum = %v, want %v", created.MinPriceCents, tt.want)
+			}
+			ana.Do("PUT", "/api/topics/"+itoa(created.ID), body, 200, &updated)
+			if !reflect.DeepEqual(updated.MinPriceCents, tt.want) {
+				t.Errorf("updated minimum = %v, want %v", updated.MinPriceCents, tt.want)
+			}
+		})
+	}
+}
+
+// TestMinimumPriceRematches checks that saving a topic with a minimum turns off the matches of deals below it, and
+// that another person's topic with the same terms is not touched.
+func TestMinimumPriceRematches(t *testing.T) {
+	app, ana := newApp(t)
+	bia := app.Register("Bia", "bia@example.com")
+	app.Exec(`INSERT INTO deals (id, product_key, title, store, url, price_cents, first_seen_at) VALUES
+		(1, 'a', 'Console PS5', 'Amazon', 'https://a.example/1', 400000, ?),
+		(2, 'b', 'Ghost of Ytei PS5', 'Amazon', 'https://a.example/2', 25000, ?)`,
+		httpx.Stamp(now.Add(-time.Hour)), httpx.Stamp(now.Add(-time.Hour)))
+	app.Exec(`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at) SELECT id, 1, 'p' || id, 'u', 'x' FROM deals`)
+
+	var mine, theirs topicBody
+	ana.Do("POST", "/api/topics", map[string]any{"name": "PS5", "all": []string{"ps5"}}, 201, &mine)
+	bia.Do("POST", "/api/topics", map[string]any{"name": "PS5", "all": []string{"ps5"}}, 201, &theirs)
+	count := func(id int64) int {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE verdict = 'yes' AND topic_id = `+itoa(id))
+	}
+	if count(mine.ID) != 2 || count(theirs.ID) != 2 {
+		t.Fatalf("matches before the minimum: %d and %d, want 2 and 2", count(mine.ID), count(theirs.ID))
+	}
+
+	ana.Do("PUT", "/api/topics/"+itoa(mine.ID), map[string]any{"name": "PS5", "min_price_cents": 200000, "all": []string{"ps5"}}, 200, nil)
+	if n := count(mine.ID); n != 1 {
+		t.Errorf("%d yes matches after the minimum, want 1 (the console)", n)
+	}
+	if n := count(theirs.ID); n != 2 {
+		t.Errorf("%d yes matches for the other person, want 2", n)
+	}
 }

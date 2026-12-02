@@ -5,8 +5,8 @@ import type { Deal, Source, Topic } from "../api/types";
 import { appCtx, bodyOf, mockFetch, renderApp } from "../test/fixtures";
 import { Ofertas } from "./Ofertas";
 
-const gpu: Topic = { id: 7, name: "Placa de vídeo", path: "", max_price_cents: 600000, urgent: true, paused: false, all: ["rtx"], any: [], none: [] };
-const ssd: Topic = { id: 8, name: "SSD", path: "", max_price_cents: null, urgent: true, paused: false, all: ["ssd"], any: [], none: [] };
+const gpu: Topic = { id: 7, name: "Placa de vídeo", path: "", max_price_cents: 600000, min_price_cents: null, urgent: true, paused: false, all: ["rtx"], any: [], none: [] };
+const ssd: Topic = { id: 8, name: "SSD", path: "", max_price_cents: null, min_price_cents: null, urgent: true, paused: false, all: ["ssd"], any: [], none: [] };
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 const deal = (over: Partial<Deal> = {}): Deal => ({

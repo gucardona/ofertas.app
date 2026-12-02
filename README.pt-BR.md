@@ -10,7 +10,7 @@ A primeira versão está sendo construída a partir do [design da v1](docs/super
 
 - Ler quatro canais públicos do Telegram e o Promobit, a cada poucos minutos
 - Juntar o mesmo produto postado por várias fontes numa oferta só
-- Comparar as ofertas com os seus tópicos (termos que devem aparecer, termos dos quais um deve aparecer, termos que não podem aparecer, preço máximo)
+- Comparar as ofertas com os seus tópicos (termos que devem aparecer, termos dos quais um deve aparecer, termos que não podem aparecer, preço mínimo e máximo)
 - Perguntar ao Claude sobre as combinações incertas, pelo seu próprio login do Claude Code, sem chave de API no app
 - Enviar por ntfy as combinações dos tópicos urgentes e o resto num resumo diário por e-mail
 - Atualização em tempo real entre abas e aparelhos, sem recarregar (SSE em `/api/events`)

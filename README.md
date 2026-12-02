@@ -10,7 +10,7 @@ The first version is being built from the [v1 design](docs/superpowers/specs/202
 
 - Read four public Telegram channels and Promobit, every few minutes
 - Merge the same product posted by several sources into one deal
-- Match deals against your topics (terms that must appear, terms of which one must appear, terms that must not, a maximum price)
+- Match deals against your topics (terms that must appear, terms of which one must appear, terms that must not, a minimum and a maximum price)
 - Ask Claude about the uncertain matches, through your own Claude Code login, with no API key in the app
 - Push the matches of urgent topics through ntfy, and send the rest in a daily e-mail digest
 - Live updates across tabs and devices, without reloading (SSE on `/api/events`)

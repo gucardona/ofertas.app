@@ -73,10 +73,11 @@ type pendingDeal struct {
 	PriceCents int64  `json:"price_cents"`
 }
 
-// pendingTopic is the topic part of a pair sent to the reviewer. A max price of 0 means no ceiling.
+// pendingTopic is the topic part of a pair sent to the reviewer. A max price of 0 means no ceiling, and a min price of 0 no floor.
 type pendingTopic struct {
 	Name          string   `json:"name"`
 	MaxPriceCents int64    `json:"max_price_cents"`
+	MinPriceCents int64    `json:"min_price_cents"`
 	All           []string `json:"all"`
 	Any           []string `json:"any"`
 	None          []string `json:"none"`
@@ -111,7 +112,7 @@ func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 			   FROM matches m JOIN topics t ON t.id = m.topic_id
 			   WHERE m.verdict = 'maybe' AND m.hidden_at IS NULL AND t.paused = 0 AND t.user_id IS NOT NULL
 			     AND (m.review_issued_at IS NULL OR m.review_issued_at < ?))
-			 SELECT w.deal_id, w.topic_id, d.title, d.store, COALESCE(d.price_cents, 0), t.name, COALESCE(t.max_price_cents, 0)
+			 SELECT w.deal_id, w.topic_id, d.title, d.store, COALESCE(d.price_cents, 0), t.name, COALESCE(t.max_price_cents, 0), COALESCE(t.min_price_cents, 0)
 			 FROM waiting w
 			 JOIN deals d ON d.id = w.deal_id
 			 JOIN topics t ON t.id = w.topic_id
@@ -124,7 +125,7 @@ func (h *Handler) pending(w http.ResponseWriter, r *http.Request) error {
 		for rows.Next() {
 			var p pendingPair
 			if err := rows.Scan(&p.DealID, &p.TopicID, &p.Deal.Title, &p.Deal.Store, &p.Deal.PriceCents,
-				&p.Topic.Name, &p.Topic.MaxPriceCents); err != nil {
+				&p.Topic.Name, &p.Topic.MaxPriceCents, &p.Topic.MinPriceCents); err != nil {
 				_ = rows.Close()
 				return err
 			}

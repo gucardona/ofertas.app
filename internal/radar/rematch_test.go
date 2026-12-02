@@ -109,3 +109,44 @@ func TestRematchUnknownTopic(t *testing.T) {
 		t.Errorf("Rematch error = %v, want ErrNoTopic", err)
 	}
 }
+
+// TestRematchMinPrice checks that raising a topic's minimum price above a deal's price turns its rules match off on
+// the next rematch, that lowering it turns the match back on, and that another person's topic is not touched.
+func TestRematchMinPrice(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.addSource(t, "vrlofertas")
+	other := e.addUser(t, "Outra", "o@x", "")
+	e.addDeal(t, "k1", "TV LG OLED C6", "vrlofertas", "2026-11-30T10:00:00Z") // priced R$ 7.000,00
+	mine := e.addTopic(t, "TV", false, false, 0, "oled")
+	theirs := e.addTopicFor(t, other, "TV", false, false, 0, "oled")
+	rematch := func(id int64) {
+		t.Helper()
+		if err := e.Rematch(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verdict := func(id int64) string {
+		return str(t, e.db, `SELECT verdict FROM matches WHERE topic_id = ?`, id)
+	}
+	rematch(mine)
+	rematch(theirs)
+	if got := verdict(mine); got != "yes" {
+		t.Fatalf("verdict = %q before the minimum, want yes", got)
+	}
+
+	exec(t, e.db, `UPDATE topics SET min_price_cents = 800000 WHERE id = ?`, mine)
+	rematch(mine)
+	if got := verdict(mine); got != "no" {
+		t.Errorf("verdict = %q with a minimum above the price, want no", got)
+	}
+	if got := verdict(theirs); got != "yes" {
+		t.Errorf("another person's verdict = %q, want yes", got)
+	}
+
+	exec(t, e.db, `UPDATE topics SET min_price_cents = 700000 WHERE id = ?`, mine)
+	rematch(mine)
+	if got := verdict(mine); got != "yes" {
+		t.Errorf("verdict = %q with a minimum equal to the price, want yes", got)
+	}
+}
