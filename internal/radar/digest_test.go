@@ -532,3 +532,21 @@ func TestDigestNamesOnlySourcesTheReaderFollows(t *testing.T) {
 		t.Errorf("test digest of someone who follows no poster must name no source:\n%v", e.mail.html)
 	}
 }
+
+// TestDigestRoundForgetsRemovedUsers checks that a retry wait for a user who is gone is dropped, so a removed
+// person's id, if SQLite hands it to a new account, starts with no wait, and the map does not grow for ever.
+func TestDigestRoundForgetsRemovedUsers(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	later := _now.Add(24 * time.Hour)
+	retryAt := map[int64]time.Time{1: later, 999: later}
+	if _, err := e.digestRound(context.Background(), retryAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := retryAt[999]; ok {
+		t.Error("the wait of a user who is not loaded stayed in the map")
+	}
+	if _, ok := retryAt[1]; !ok {
+		t.Error("the wait of a loaded user was dropped")
+	}
+}

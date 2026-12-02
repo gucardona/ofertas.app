@@ -23,6 +23,8 @@ Por pessoa: os tópicos e as combinações deles, as decisões sobre elas (ocult
 
 Também por pessoa: as fontes. Cada pessoa segue os próprios canais (uma conta nova segue as cinco que já vêm), liga e desliga cada um e pode adicionar canais públicos do Telegram que mostram prévia na web (`t.me/s/<canal>`), até 15 canais seguidos. WhatsApp, grupos e conversas privadas não funcionam. Ninguém vê quais canais outra pessoa segue.
 
+A administradora vê as pessoas com conta em Ajustes, em "Administração", e pode remover uma. Remover uma pessoa apaga os tópicos, as ofertas combinadas, as sessões, as fontes que ela segue e o código de convite que ela usou, e não dá para desfazer. Outra administradora e a própria conta da administradora não podem ser removidas. O comando de convite continua no servidor.
+
 Compartilhado por todos: o catálogo de canais e a leitura deles (um canal seguido por várias pessoas é lido uma vez só), as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
 
 ## Stack

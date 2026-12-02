@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { api } from "./client";
-import type { Collect, Review, DealsResponse, DealStatus, Me, Settings, Source, Topic } from "./types";
+import type { Collect, Review, DealsResponse, DealStatus, Me, Person, Settings, Source, Topic } from "./types";
 
 // Every query of the app's data (deals, topics, sources) has a key that starts with "data", so a single
 // invalidation refreshes all of it.
@@ -95,6 +95,10 @@ export const useTopics = () =>
 
 export const useSources = () =>
   useQuery({ queryKey: ["data", "sources"], queryFn: async () => (await api.get<{ sources: Source[] }>("/sources")).sources });
+
+/** The people with an account; only the administrator may ask. */
+export const usePeople = () =>
+  useQuery({ queryKey: ["data", "people"], queryFn: async () => (await api.get<{ users: Person[] }>("/users")).users });
 
 export const useSettings = () => useQuery({ queryKey: ["data", "settings"], queryFn: () => api.get<Settings>("/settings") });
 

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
-// Each test creates new users: unique emails avoid depending on execution order.
+// Each test creates new users with unique e-mails. The administrator is made once, by global-setup.ts, before any test.
 const unique = (name: string) => `${name.toLowerCase()}.${Date.now()}.${Math.floor(Math.random() * 1e6)}@example.com`;
 const password = "senha-de-teste-123";
 // Sign-up is rate limited per IP (10 per 15 minutes) and every test here signs up, so each browser context
@@ -9,7 +9,7 @@ const password = "senha-de-teste-123";
 const fakeIP = () => ({ "X-Forwarded-For": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` });
 test.beforeEach(async ({ context }) => context.setExtraHTTPHeaders(fakeIP()));
 
-// Topics belong to the whole household, not to a user, and the other tests expect none: whatever a test (or its failed attempt) left
+// The other tests expect the signed-in account to have no topics: whatever a test (or its failed attempt) left
 // behind is deleted through the API after each test, so a retry starts clean and one failure cannot cascade into the next tests.
 test.afterEach(async ({ page }) => {
   const list = await page.request.get("/api/topics");
@@ -201,4 +201,42 @@ test("Ajustes shows the alerts and the digest controls", async ({ page }) => {
   await expect(page.getByRole("switch", { name: "Resumo diário por e-mail" })).toBeVisible();
   await expect(page.getByLabel("Hora do resumo")).toHaveValue("20");
   await expect(page.getByText(/Consultas do app hoje: \d+ de \d+/)).toBeVisible();
+});
+
+test("Ajustes shows no Administração group to an invited account", async ({ page }) => {
+  await signUpAndEnter(page, "Hugo");
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notificações", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Administração" })).toHaveCount(0);
+});
+
+test("the administrator removes an invited account, which can no longer sign in", async ({ page }) => {
+  const name = `Pessoa Removível ${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const email = await signUp(page, name, unique("Removivel"));
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.getByLabel("E-mail").fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByLabel("Senha", { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await expect(page.getByRole("heading", { name: "Administração" })).toBeVisible();
+  await expect(page.getByText("Você", { exact: true })).toBeVisible();
+  await expect(page.getByText("Remove também os tópicos e o histórico. Não dá para desfazer.")).toBeVisible();
+
+  await page.getByRole("button", { name: `Remover ${name}` }).click();
+  await page.getByRole("button", { name: `Confirmar remoção de ${name}` }).click();
+  await expect(page.getByText("Pessoa removida")).toBeVisible();
+  await expect(page.getByText(email)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByText("E-mail ou senha incorretos")).toBeVisible();
 });

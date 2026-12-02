@@ -4,6 +4,8 @@ import type { User } from "../api/types";
 /** What every screen inside the Shell can read: who is signed in and how to open the "Novo tópico" sheet. */
 export interface AppCtx {
   user: User;
+  /** Whether the signed-in person is an administrator, who sees the Administração group of Ajustes. */
+  isAdmin: boolean;
   /** Opens the "Novo tópico" sheet. */
   openNewTopic: () => void;
 }

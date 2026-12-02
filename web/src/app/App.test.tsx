@@ -39,6 +39,17 @@ describe("App routes", () => {
     expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
   });
 
+  it("reads is_admin from /api/me: Ajustes shows Administração to an administrator and not to anyone else", async () => {
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana, is_admin: true } } : url === "/api/users" ? { body: { users: [] } } : other(url)));
+    const { unmount } = renderAt("/ajustes");
+    expect(await screen.findByRole("heading", { level: 2, name: "Administração" })).toBeTruthy();
+    unmount();
+    mockFetch((url) => (url === "/api/me" ? { body: { user: ana, is_admin: false } } : other(url)));
+    renderAt("/ajustes");
+    await screen.findByRole("heading", { level: 1, name: "Ajustes" });
+    expect(screen.queryByRole("heading", { name: "Administração" })).toBeNull();
+  });
+
   it("an unknown address goes to Ofertas", async () => {
     mockFetch((url) => (url === "/api/me" ? { body: { user: ana } } : other(url)));
     renderAt("/nao-existe");
