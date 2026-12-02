@@ -97,6 +97,7 @@ type pair struct {
 	Topic struct {
 		Name          string   `json:"name"`
 		MaxPriceCents int64    `json:"max_price_cents"`
+		MinPriceCents int64    `json:"min_price_cents"`
 		All           []string `json:"all"`
 		Any           []string `json:"any"`
 		None          []string `json:"none"`
@@ -299,6 +300,14 @@ func maxPrice(cents int64) string {
 	return "max price " + brl(cents)
 }
 
+// minPrice describes the floor of a topic; zero cents means there is none.
+func minPrice(cents int64) string {
+	if cents <= 0 {
+		return "no min price"
+	}
+	return "min price " + brl(cents)
+}
+
 // buildPrompt renders the instruction, the topics between quotes, the deals between delimiters and the pairs to judge.
 // Topic names and terms are typed by a person and deal text is scraped, so both are defanged and delimited.
 func buildPrompt(pairs []pair) string {
@@ -321,8 +330,8 @@ Topics:
 			continue
 		}
 		seenTopic[p.TopicID] = true
-		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; %s\n",
-			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), maxPrice(p.Topic.MaxPriceCents))
+		fmt.Fprintf(&b, "- topic %d: %q; must contain all of %q; and any of %q; must not contain %q; %s; %s\n",
+			p.TopicID, defang(p.Topic.Name), clean(p.Topic.All), clean(p.Topic.Any), clean(p.Topic.None), minPrice(p.Topic.MinPriceCents), maxPrice(p.Topic.MaxPriceCents))
 	}
 	b.WriteString("\nDeals:\n")
 	seenDeal := map[int64]bool{}

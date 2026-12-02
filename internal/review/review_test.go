@@ -239,6 +239,24 @@ func TestBuildPromptUnknownPriceAndCeiling(t *testing.T) {
 	}
 }
 
+func TestBuildPromptNamesTheMinimumPrice(t *testing.T) {
+	var p pair
+	p.DealID, p.TopicID = 1, 2
+	p.Deal.Title, p.Deal.Store = "Console X", "Kabum"
+	p.Topic.Name = "Consoles"
+	p.Topic.All = []string{"console"}
+	got := buildPrompt([]pair{p})
+	if !strings.Contains(got, "no min price") {
+		t.Errorf("prompt lacks \"no min price\":\n%s", got)
+	}
+
+	p.Topic.MinPriceCents, p.Topic.MaxPriceCents = 200000, 400000
+	got = buildPrompt([]pair{p})
+	if !strings.Contains(got, "min price R$ 2000,00") || !strings.Contains(got, "max price R$ 4000,00") {
+		t.Errorf("minimum or maximum missing:\n%s", got)
+	}
+}
+
 func TestBuildPromptTreatsTopicsAsUntrusted(t *testing.T) {
 	var p pair
 	p.DealID, p.TopicID = 1, 2

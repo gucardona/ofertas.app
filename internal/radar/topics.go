@@ -36,7 +36,7 @@ func (r *Radar) loadTopics(ctx context.Context, id int64) ([]topic, error) {
 func (r *Radar) loadTopicsOf(ctx context.Context, id, owner int64) ([]topic, error) {
 	const scope = `(? = 0 OR id = ?) AND (? = 0 OR user_id = ?)`
 	rows, err := r.DB.QueryContext(ctx,
-		`SELECT id, COALESCE(user_id, 0), name, urgent, paused, COALESCE(max_price_cents, 0) FROM topics WHERE `+scope+` ORDER BY id`,
+		`SELECT id, COALESCE(user_id, 0), name, urgent, paused, COALESCE(max_price_cents, 0), COALESCE(min_price_cents, 0) FROM topics WHERE `+scope+` ORDER BY id`,
 		id, id, owner, owner)
 	if err != nil {
 		return nil, fmt.Errorf("radar: load topics: %w", err)
@@ -45,7 +45,7 @@ func (r *Radar) loadTopicsOf(ctx context.Context, id, owner int64) ([]topic, err
 	byID := map[int64]int{}
 	for rows.Next() {
 		var t topic
-		if err := rows.Scan(&t.id, &t.owner, &t.name, &t.urgent, &t.paused, &t.rules.MaxPrice); err != nil {
+		if err := rows.Scan(&t.id, &t.owner, &t.name, &t.urgent, &t.paused, &t.rules.MaxPrice, &t.rules.MinPrice); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("radar: scan topic: %w", err)
 		}
