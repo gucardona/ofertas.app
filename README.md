@@ -23,6 +23,8 @@ Per person: topics and their matches, the decisions on them (hidden, confirmed, 
 
 Also per person: the sources. Each person follows their own channels (a new account follows the five that ship), switches them on and off and can add public Telegram channels that show a preview on the web (`t.me/s/<channel>`), up to 15 followed channels. WhatsApp, groups and private chats do not work. Nobody sees which channels another person follows.
 
+The administrator lists the people with an account in Ajustes, under "Administração", and can remove one. Removing a person deletes their topics, matches, sessions, followed sources and the invite code they used, and cannot be undone. Another administrator and the administrator's own account cannot be removed. The invite command still lives on the server.
+
 Shared by everyone: the catalog of channels and their fetching (a channel followed by several people is read once), the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. On a fresh install the first person to sign up becomes the administrator, so create that account right after the first deploy.
 
 ## Stack

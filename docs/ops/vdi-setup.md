@@ -53,6 +53,8 @@ It prints a single line, for example `Código: K3J9-XQ2M-7PRT (vale até 15/11/2
 
 **Sources.** Each account follows its own sources, and a new account follows the five that ship. See "Deploying per-person sources" below.
 
+**Removing a person.** The administrator does it in the app: Ajustes, "Administração", "Remover" and then "Confirmar remoção". It deletes the person's topics, history, sessions and followed sources, and cannot be undone; the app never removes an administrator or the account you are signed in with. Do not delete rows by hand on the server for this. Making an invite still happens only here on the VPS (`sudo ofertas-invite`), and the app has no button for it.
+
 **First deploy on an empty database.** The first visitor who signs up becomes the administrator, so open the app and create the account right after the first deploy. At the next start the service copies `OFERTAS_DIGEST_TO` into that account. Sign-up gives that account a random push code of its own; `OFERTAS_NTFY_TOPIC` reaches only an account that already exists (the upgrade path), so on a fresh install it changes nothing. The digest is on by default and goes to the sign-up address, which is not verified.
 
 **How an invited person gets their push code.** Sign-up creates a random push code for each account. The person opens Ajustes, "Notificações no celular", and follows the steps there: install the ntfy app, add the server and the code. "Gerar novo código" replaces it. The code is shown only to its owner; do not ask for it or paste it anywhere.
