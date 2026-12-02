@@ -6,6 +6,7 @@ import { useSettings } from "../api/queries";
 import { PageBar } from "../app/PageBar";
 import { useApp } from "../app/context";
 import { PasswordSheet } from "../features/account/PasswordSheet";
+import { PeopleList } from "../features/people/PeopleList";
 import { DigestSettings } from "../features/settings/DigestSettings";
 import { EndedSettings } from "../features/settings/EndedSettings";
 import { PushSetup } from "../features/settings/PushSetup";
@@ -15,8 +16,9 @@ import { setTheme, storedTheme, type Theme } from "../lib/theme";
 import { ListGroup, ListRow } from "../ui/ListGroup";
 import { Segmented } from "../ui/Segmented";
 
-/** Ajustes: three groups, Conta (name, e-mail, password, theme, sign out), Ofertas (how long an ended deal stays) and Notificações (phone push, digest, test sends, app use). */
+/** Ajustes: three groups, Conta (name, e-mail, password, theme, sign out), Ofertas (how long an ended deal stays) and Notificações (phone push, digest, test sends, app use), plus Administração (the people, with Remover) for an administrator. */
 export function Settings() {
+  const { isAdmin } = useApp();
   return (
     <>
       <PageBar />
@@ -36,6 +38,12 @@ export function Settings() {
           <h2 id="sec-notify">Notificações</h2>
           <Notifications />
         </section>
+        {isAdmin && (
+          <section className="sec" aria-labelledby="sec-admin">
+            <h2 id="sec-admin">Administração</h2>
+            <PeopleList />
+          </section>
+        )}
       </div>
     </>
   );

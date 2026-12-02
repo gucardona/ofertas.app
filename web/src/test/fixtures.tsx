@@ -9,7 +9,7 @@ import { ToastContext } from "../ui/Toast";
 export const ana = { id: 1, name: "Ana Souza", email: "ana@example.com" };
 
 export function appCtx(over: Partial<AppCtx> = {}): AppCtx {
-  return { user: ana, openNewTopic: vi.fn(), ...over };
+  return { user: ana, isAdmin: false, openNewTopic: vi.fn(), ...over };
 }
 
 /** Renders inside the app context, React Query and an in-memory router; `toast` is a spy that receives every toast. */

@@ -513,3 +513,4 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .list-row.stacked > .meta { flex: 1 0 100%; }
 .list-row .lr-label .meta { display: block; }
 a.list-row { text-decoration: none; }
+.people { list-style: none; margin: 0; }

@@ -12,6 +12,15 @@ export interface Me {
   is_admin: boolean;
 }
 
+/** A person with an account, as the administrator sees them in Ajustes. */
+export interface Person {
+  id: number;
+  name: string;
+  email: string;
+  is_admin: boolean;
+  created_at: string;
+}
+
 /** A deal that matched a topic. Price 0 means unknown. */
 export interface Deal {
   id: number;

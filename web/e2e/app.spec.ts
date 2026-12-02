@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 // Each test creates new users: unique emails avoid depending on execution order.
@@ -17,6 +18,10 @@ test.afterEach(async ({ page }) => {
   const { topics } = (await list.json()) as { topics: { id: number }[] };
   for (const t of topics) await page.request.delete(`/api/topics/${t.id}`);
 });
+
+// The first account of a fresh database is the administrator and needs no code. signUp saves its e-mail here (e2e-data is
+// wiped on every run), so a later test can sign in as the administrator.
+const adminFile = "e2e-data/admin-email.txt";
 
 /** Makes a single-use invite code with `ofertas invite` on the e2e server's database (same path as playwright.config.ts). */
 function newInvite(): string {
@@ -43,6 +48,7 @@ async function signUp(page: Page, name: string, email = unique(name), code = new
   // the very first account of a fresh database needs no code; every later one does
   const codeField = page.getByLabel("Código de convite");
   if (await codeField.count()) await codeField.fill(code);
+  else writeFileSync(adminFile, email);
   await page.getByRole("button", { name: "Criar conta" }).click();
   return email;
 }
@@ -201,4 +207,43 @@ test("Ajustes shows the alerts and the digest controls", async ({ page }) => {
   await expect(page.getByRole("switch", { name: "Resumo diário por e-mail" })).toBeVisible();
   await expect(page.getByLabel("Hora do resumo")).toHaveValue("20");
   await expect(page.getByText(/Consultas do app hoje: \d+ de \d+/)).toBeVisible();
+});
+
+test("Ajustes shows no Administração group to an invited account", async ({ page }) => {
+  await signUpAndEnter(page, "Hugo");
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await expect(page.getByRole("heading", { name: "Ajustes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notificações", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Administração" })).toHaveCount(0);
+});
+
+test("the administrator removes an invited account, which can no longer sign in", async ({ page }) => {
+  const adminEmail = readFileSync(adminFile, "utf8");
+  const name = "Pessoa Removível";
+  const email = await signUp(page, name, unique("Removivel"));
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  await page.getByLabel("E-mail").fill(adminEmail);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Ajustes" }).first().click();
+  await expect(page.getByRole("heading", { name: "Administração" })).toBeVisible();
+  await expect(page.getByText("Você", { exact: true })).toBeVisible();
+  await expect(page.getByText("Remove também os tópicos e o histórico. Não dá para desfazer.")).toBeVisible();
+
+  await page.getByRole("button", { name: `Remover ${name}` }).click();
+  await page.getByRole("button", { name: `Confirmar remoção de ${name}` }).click();
+  await expect(page.getByText("Pessoa removida")).toBeVisible();
+  await expect(page.getByText(email)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Sair" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("E-mail").fill(email);
+  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByText("E-mail ou senha incorretos")).toBeVisible();
 });

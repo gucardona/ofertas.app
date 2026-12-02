@@ -29,7 +29,7 @@ export function Shell() {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const ctx = useMemo<AppCtx | null>(() => (me.data ? { user: me.data.user, openNewTopic: () => setAdding(true) } : null), [me.data]);
+  const ctx = useMemo<AppCtx | null>(() => (me.data ? { user: me.data.user, isAdmin: me.data.is_admin, openNewTopic: () => setAdding(true) } : null), [me.data]);
 
   if (isUnauthenticated(me.error)) return <Navigate to="/login" replace />;
   if (me.error) return <Failed onRetry={() => me.refetch()} />;
