@@ -49,12 +49,13 @@ func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.H
 	mux.Handle("DELETE /api/topics/{id}", user(h.remove))
 }
 
-// topicDTO is a topic as the web reads and writes it. MaxPriceCents is null when there is no ceiling.
+// topicDTO is a topic as the web reads and writes it. MaxPriceCents and MinPriceCents are null when there is no ceiling or no floor.
 type topicDTO struct {
 	ID            int64    `json:"id"`
 	Name          string   `json:"name"`
 	Path          string   `json:"path"`
 	MaxPriceCents *int64   `json:"max_price_cents"`
+	MinPriceCents *int64   `json:"min_price_cents"`
 	Urgent        bool     `json:"urgent"`
 	Paused        bool     `json:"paused"`
 	All           []string `json:"all"`
@@ -67,6 +68,7 @@ type input struct {
 	Name          string   `json:"name"`
 	Path          string   `json:"path"`
 	MaxPriceCents *int64   `json:"max_price_cents"`
+	MinPriceCents *int64   `json:"min_price_cents"`
 	Urgent        bool     `json:"urgent"`
 	Paused        bool     `json:"paused"`
 	All           []string `json:"all"`
@@ -78,7 +80,7 @@ type input struct {
 // zero.
 func (h *Handler) load(ctx context.Context, userID, id int64) ([]topicDTO, error) {
 	rows, err := h.DB.QueryContext(ctx,
-		`SELECT id, name, path, max_price_cents, urgent, paused FROM topics WHERE (? = 0 OR id = ?) AND user_id = ?
+		`SELECT id, name, path, max_price_cents, min_price_cents, urgent, paused FROM topics WHERE (? = 0 OR id = ?) AND user_id = ?
 		 ORDER BY name COLLATE NOCASE, id`, id, id, userID)
 	if err != nil {
 		return nil, err
@@ -87,13 +89,16 @@ func (h *Handler) load(ctx context.Context, userID, id int64) ([]topicDTO, error
 	index := map[int64]int{}
 	for rows.Next() {
 		t := topicDTO{All: []string{}, Any: []string{}, None: []string{}}
-		var ceiling sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Path, &ceiling, &t.Urgent, &t.Paused); err != nil {
+		var ceiling, floor sql.NullInt64
+		if err := rows.Scan(&t.ID, &t.Name, &t.Path, &ceiling, &floor, &t.Urgent, &t.Paused); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		if ceiling.Valid {
 			t.MaxPriceCents = &ceiling.Int64
+		}
+		if floor.Valid {
+			t.MinPriceCents = &floor.Int64
 		}
 		index[t.ID] = len(out)
 		out = append(out, t)
@@ -157,8 +162,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 			return httpx.ErrConflict(fmt.Sprintf("Você já tem %d tópicos. Apague um para criar outro.", maxTopicsPerUser))
 		}
 		if err := tx.QueryRowContext(r.Context(),
-			`INSERT INTO topics (name, path, max_price_cents, urgent, paused, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now()), userID).Scan(&id); err != nil {
+			`INSERT INTO topics (name, path, max_price_cents, min_price_cents, urgent, paused, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			in.Name, in.Path, in.MaxPriceCents, in.MinPriceCents, in.Urgent, in.Paused, httpx.Stamp(h.Now()), userID).Scan(&id); err != nil {
 			return err
 		}
 		return saveTerms(r.Context(), tx, id, in)
@@ -181,8 +186,8 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	}
 	err = h.InTx(r.Context(), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(r.Context(),
-			`UPDATE topics SET name = ?, path = ?, max_price_cents = ?, urgent = ?, paused = ? WHERE id = ? AND user_id = ?`,
-			in.Name, in.Path, in.MaxPriceCents, in.Urgent, in.Paused, id, httpx.UserIDFrom(r.Context()))
+			`UPDATE topics SET name = ?, path = ?, max_price_cents = ?, min_price_cents = ?, urgent = ?, paused = ? WHERE id = ? AND user_id = ?`,
+			in.Name, in.Path, in.MaxPriceCents, in.MinPriceCents, in.Urgent, in.Paused, id, httpx.UserIDFrom(r.Context()))
 		if err != nil {
 			return err
 		}
@@ -278,6 +283,12 @@ func readInput(w http.ResponseWriter, r *http.Request) (input, error) {
 	}
 	if in.MaxPriceCents != nil && *in.MaxPriceCents <= 0 {
 		fe.Add("max_price_cents", "Use um preço maior que zero.")
+	}
+	switch {
+	case in.MinPriceCents != nil && *in.MinPriceCents <= 0:
+		fe.Add("min_price_cents", "Use um preço maior que zero.")
+	case in.MinPriceCents != nil && in.MaxPriceCents != nil && *in.MaxPriceCents > 0 && *in.MinPriceCents > *in.MaxPriceCents:
+		fe.Add("min_price_cents", "O preço mínimo não pode ser maior que o máximo.")
 	}
 	in.All = cleanTerms("all", in.All, fe)
 	in.Any = cleanTerms("any", in.Any, fe)
