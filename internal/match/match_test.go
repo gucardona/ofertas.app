@@ -30,6 +30,9 @@ func TestMatch(t *testing.T) {
 	t.Parallel()
 
 	tv := Topic{All: []string{"oled", "c6"}, Any: []string{"55", "65"}, None: []string{"nanocell"}, MaxPrice: 700000}
+	ps5 := Topic{All: []string{"ps5"}, MinPrice: 200000}
+	window := Topic{All: []string{"ps5"}, MinPrice: 200000, MaxPrice: 400000}
+	tvMin := Topic{All: []string{"oled", "c6"}, Any: []string{"55", "65"}, MinPrice: 300000, MaxPrice: 700000}
 	tests := []struct {
 		name  string
 		topic Topic
@@ -59,6 +62,20 @@ func TestMatch(t *testing.T) {
 		{"empty topic", Topic{}, "anything", 1, No},
 		{"any only", Topic{Any: []string{"ps5", "xbox"}}, "Console Xbox Series", 1, Yes},
 		{"blank terms ignored", Topic{All: []string{" ", "tv"}}, "TV 4K", 1, Yes},
+		{"below the minimum", ps5, "Ghost of Ytei PS5", 25000, No},
+		{"one cent below the minimum", ps5, "Console PS5", 199999, No},
+		{"at the minimum", ps5, "Console PS5", 200000, Yes},
+		{"above the minimum with no ceiling", ps5, "Console PS5", 350000, Yes},
+		{"minimum with unknown price", ps5, "Console PS5", 0, Maybe},
+		{"window below", window, "Console PS5", 100000, No},
+		{"window inside", window, "Console PS5", 300000, Yes},
+		{"window above", window, "Console PS5", 400001, No},
+		{"window at both ends", window, "Console PS5", 400000, Yes},
+		{"half of all terms below the minimum", tvMin, "TV LG OLED 55", 250000, No},
+		{"half of all terms at the minimum", tvMin, "TV LG OLED 55", 300000, Maybe},
+		{"half of all terms with unknown price and minimum", tvMin, "TV LG OLED 55", 0, Maybe},
+		{"all terms below the minimum", tvMin, "TV LG OLED C6 55", 250000, No},
+		{"no minimum changes nothing", Topic{All: []string{"ps5"}}, "Ghost of Ytei PS5", 100, Yes},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

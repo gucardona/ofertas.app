@@ -20,12 +20,14 @@ const (
 )
 
 // Topic holds the matching rules of a topic. Prices are in cents and a
-// MaxPrice of zero means there is no ceiling.
+// MaxPrice of zero means there is no ceiling. A MinPrice of zero means there
+// is no floor.
 type Topic struct {
 	All      []string
 	Any      []string
 	None     []string
 	MaxPrice int64
+	MinPrice int64
 }
 
 // accents maps the accented letters of Portuguese (and common neighbours) to
@@ -58,7 +60,9 @@ func Normalize(s string) string {
 }
 
 // Match returns the verdict of topic t for a deal with the given title and
-// price in cents (zero means unknown).
+// price in cents (zero means unknown). A known price below the minimum is a
+// "no"; an unknown price is not ruled out by it, but only a known one makes a
+// "yes" when the topic has a minimum, so the rest is left to review.
 func Match(t Topic, title string, price int64) Verdict {
 	padded := " " + Normalize(title) + " "
 	if hits(padded, terms(t.None)) > 0 {
@@ -74,9 +78,12 @@ func Match(t Topic, title string, price int64) Verdict {
 	allOK := allHit == len(all)
 	anyOK := len(anyTerms) == 0 || hits(padded, anyTerms) > 0
 
+	if price > 0 && price < t.MinPrice {
+		return No // a price under the minimum rules the deal out whatever the title says
+	}
 	if allOK && anyOK {
 		switch {
-		case t.MaxPrice == 0, price > 0 && price <= t.MaxPrice:
+		case t.MaxPrice == 0 && t.MinPrice == 0, price > 0 && (t.MaxPrice == 0 || price <= t.MaxPrice):
 			return Yes
 		case price == 0:
 			return Maybe
