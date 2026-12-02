@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-// Each test creates new users: unique emails avoid depending on execution order.
+// Each test creates new users with unique e-mails. The administrator is made once, by global-setup.ts, before any test.
 const unique = (name: string) => `${name.toLowerCase()}.${Date.now()}.${Math.floor(Math.random() * 1e6)}@example.com`;
 const password = "senha-de-teste-123";
 // Sign-up is rate limited per IP (10 per 15 minutes) and every test here signs up, so each browser context
@@ -10,7 +9,7 @@ const password = "senha-de-teste-123";
 const fakeIP = () => ({ "X-Forwarded-For": `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` });
 test.beforeEach(async ({ context }) => context.setExtraHTTPHeaders(fakeIP()));
 
-// Topics belong to the whole household, not to a user, and the other tests expect none: whatever a test (or its failed attempt) left
+// The other tests expect the signed-in account to have no topics: whatever a test (or its failed attempt) left
 // behind is deleted through the API after each test, so a retry starts clean and one failure cannot cascade into the next tests.
 test.afterEach(async ({ page }) => {
   const list = await page.request.get("/api/topics");
@@ -18,10 +17,6 @@ test.afterEach(async ({ page }) => {
   const { topics } = (await list.json()) as { topics: { id: number }[] };
   for (const t of topics) await page.request.delete(`/api/topics/${t.id}`);
 });
-
-// The first account of a fresh database is the administrator and needs no code. signUp saves its e-mail here (e2e-data is
-// wiped on every run), so a later test can sign in as the administrator.
-const adminFile = "e2e-data/admin-email.txt";
 
 /** Makes a single-use invite code with `ofertas invite` on the e2e server's database (same path as playwright.config.ts). */
 function newInvite(): string {
@@ -48,7 +43,6 @@ async function signUp(page: Page, name: string, email = unique(name), code = new
   // the very first account of a fresh database needs no code; every later one does
   const codeField = page.getByLabel("Código de convite");
   if (await codeField.count()) await codeField.fill(code);
-  else writeFileSync(adminFile, email);
   await page.getByRole("button", { name: "Criar conta" }).click();
   return email;
 }
@@ -218,16 +212,15 @@ test("Ajustes shows no Administração group to an invited account", async ({ pa
 });
 
 test("the administrator removes an invited account, which can no longer sign in", async ({ page }) => {
-  const adminEmail = readFileSync(adminFile, "utf8");
-  const name = "Pessoa Removível";
+  const name = `Pessoa Removível ${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   const email = await signUp(page, name, unique("Removivel"));
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Ajustes" }).first().click();
   await page.getByRole("button", { name: "Sair" }).click();
   await expect(page).toHaveURL(/\/login$/);
 
-  await page.getByLabel("E-mail").fill(adminEmail);
-  await page.getByLabel("Senha", { exact: true }).fill(password);
+  await page.getByLabel("E-mail").fill(process.env.E2E_ADMIN_EMAIL!);
+  await page.getByLabel("Senha", { exact: true }).fill(process.env.E2E_ADMIN_PASSWORD!);
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page.getByRole("heading", { name: "Ofertas", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Ajustes" }).first().click();
