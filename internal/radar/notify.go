@@ -160,7 +160,7 @@ type digestUser struct {
 }
 
 // digestRound sends the digest to every user whose digest is on, whose hour has come in the configured location,
-// who did not get one today and who is not waiting in retryAt. It returns the users whose send failed, and the
+// who did not get one today and who is not waiting in retryAt. It drops the waits of users it did not load. It returns the users whose send failed, and the
 // failures joined. One user's failure never stops the others.
 func (r *Radar) digestRound(ctx context.Context, retryAt map[int64]time.Time) ([]int64, error) {
 	if r.Mailer == nil {
@@ -186,6 +186,18 @@ func (r *Radar) digestRound(ctx context.Context, retryAt map[int64]time.Time) ([
 	}
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("radar: load digest users: %w", err)
+	}
+
+	// a wait for someone who is not loaded (removed, or the digest off) is forgotten, so an id that SQLite reuses
+	// for a new account starts with no wait
+	loaded := make(map[int64]bool, len(users))
+	for _, u := range users {
+		loaded[u.id] = true
+	}
+	for id := range retryAt {
+		if !loaded[id] {
+			delete(retryAt, id)
+		}
 	}
 
 	loc := r.Cfg.Location

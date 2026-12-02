@@ -126,7 +126,8 @@ func IsUnique(err error) bool {
 }
 
 // NotifyAll tells every open connection of every user that something changed, for changes that no request made:
-// a fetch round, an end check, the Claude review.
+// a fetch round, an end check, the Claude review, and the removal of a person, which also reaches the administrator's
+// other tabs. It reads the users after the change, so a person removed in the same change is not among them.
 func (s *Env) NotifyAll(ctx context.Context) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM users`)
 	if err != nil {

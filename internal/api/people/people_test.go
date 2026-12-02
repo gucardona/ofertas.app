@@ -269,6 +269,50 @@ func TestRemovedPersonIsOut(t *testing.T) {
 	}
 }
 
+// TestInviteOfARemovedPersonIsSpent checks that the invite a person signed up with does not work a second time
+// after their removal, and that the same e-mail can sign up again with a new invite and gets a clean account:
+// none of the old topics, matches or followed channels.
+func TestInviteOfARemovedPersonIsSpent(t *testing.T) {
+	t.Parallel()
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	code := app.NewInvite()
+	body := func(code string) map[string]string {
+		return map[string]string{"name": "Bia", "email": "bia@example.com", "password": "senha-segura", "inviteCode": code}
+	}
+	bia := app.Anon()
+	bia.Do("POST", "/api/auth/register", body(code), 201, &bia.User)
+	app.Exec(`INSERT INTO sources (id, kind, name, handle) VALUES (900, 'telegram', 'Canal da Bia', 'canaldabia')`)
+	app.Exec(`INSERT INTO user_sources (user_id, source_id) VALUES (?, 900)`, bia.User.ID)
+	app.Exec(`INSERT INTO topics (id, name, user_id) VALUES (1, 'TV', ?)`, bia.User.ID)
+	app.Exec(`INSERT INTO deals (id, product_key, title, url) VALUES (1, 'a', 'TV 55', 'https://a.example/1')`)
+	app.Exec(`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'yes', 'rules')`)
+
+	ana.Do("DELETE", fmt.Sprintf("/api/users/%d", bia.User.ID), nil, 204, nil)
+
+	if got := app.Anon().Status("POST", "/api/auth/register", body(code)); got != 403 {
+		t.Errorf("sign-up with the spent invite = %d, want 403", got)
+	}
+	again := app.Anon()
+	again.Do("POST", "/api/auth/register", body(app.NewInvite()), 201, &again.User)
+	var topics struct {
+		Topics []json.RawMessage `json:"topics"`
+	}
+	again.Do("GET", "/api/topics", nil, 200, &topics)
+	if len(topics.Topics) != 0 {
+		t.Errorf("the new account sees %d topics, want 0", len(topics.Topics))
+	}
+	if n := apitest.CountRows(t, app, fmt.Sprintf(`SELECT COUNT(*) FROM matches WHERE topic_id IN (SELECT id FROM topics WHERE user_id = %d)`, again.User.ID)); n != 0 {
+		t.Errorf("the new account has %d matches, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, fmt.Sprintf(`SELECT COUNT(*) FROM user_sources WHERE user_id = %d AND source_id = 900`, again.User.ID)); n != 0 {
+		t.Error("the new account follows the channel of the removed one")
+	}
+	if n := apitest.CountRows(t, app, fmt.Sprintf(`SELECT COUNT(*) FROM user_sources WHERE user_id = %d`, again.User.ID)); n != 5 {
+		t.Errorf("the new account follows %d channels, want the 5 that ship", n)
+	}
+}
+
 // TestRemoveRefusals checks the 404 and the two 409 answers, with the exact messages.
 func TestRemoveRefusals(t *testing.T) {
 	t.Parallel()
