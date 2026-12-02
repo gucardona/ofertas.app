@@ -21,7 +21,7 @@ export function TopicSheet({ topic, onClose }: { topic: Topic | "new" | null; on
   );
 }
 
-const SHOWN = ["name", "max_price_cents", "path", "all", "any", "none"];
+const SHOWN = ["name", "max_price_cents", "min_price_cents", "path", "all", "any", "none"];
 const priceHint = "Use um valor como 6000 ou 6.000,50.";
 
 function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => void }) {
@@ -30,6 +30,7 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
   const toast = useToast();
   const [name, setName] = useState(t?.name ?? "");
   const [price, setPrice] = useState(t?.max_price_cents ? String(t.max_price_cents / 100).replace(".", ",") : "");
+  const [minPrice, setMinPrice] = useState(t?.min_price_cents ? String(t.min_price_cents / 100).replace(".", ",") : "");
   const [urgent, setUrgent] = useState(t?.urgent ?? true);
   const [paused, setPaused] = useState(t?.paused ?? false);
   const [path, setPath] = useState(t?.path ?? "");
@@ -45,12 +46,14 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
   const toBody = (): TopicInput | null => {
     const found: Record<string, string> = {};
     const cents = parseReais(price);
+    const minCents = parseReais(minPrice);
     if (!name.trim()) found.name = "Dê um nome ao tópico.";
     if (cents === "invalid") found.max_price_cents = priceHint;
+    if (minCents === "invalid") found.min_price_cents = priceHint;
     setFields(found);
     setGeneral("");
-    if (Object.keys(found).length > 0 || cents === "invalid") return null;
-    return { name: name.trim(), path: path.trim(), max_price_cents: cents, urgent, paused, all, any, none };
+    if (Object.keys(found).length > 0 || cents === "invalid" || minCents === "invalid") return null;
+    return { name: name.trim(), path: path.trim(), max_price_cents: cents, min_price_cents: minCents, urgent, paused, all, any, none };
   };
 
   /** Sends a write; a refusal puts each field's message under its field and opens the advanced part when it is the one that failed. */
@@ -101,6 +104,12 @@ function TopicForm({ topic, onClose }: { topic: Topic | "new"; onClose: () => vo
         <input id="topic-price" aria-label="Preço máximo (R$)" className="desc-input price-input" inputMode="numeric" placeholder="Sem limite" autoComplete="off" {...bad("max_price_cents")} value={price} onChange={(e) => setPrice(e.target.value)} />
       </div>
       {err("max_price_cents")}
+      <div className="field-row">
+        <label htmlFor="topic-min-price" className="lr-label">Preço mínimo</label>
+        <span className="muted" aria-hidden="true">R$</span>
+        <input id="topic-min-price" aria-label="Preço mínimo (R$)" className="desc-input price-input" inputMode="numeric" placeholder="Sem mínimo" autoComplete="off" {...bad("min_price_cents")} value={minPrice} onChange={(e) => setMinPrice(e.target.value)} />
+      </div>
+      {err("min_price_cents")}
       <ListGroup>
         <ListRow label="Avisar na hora" trailing={<Switch label="Avisar na hora" checked={urgent} onChange={setUrgent} />} />
         {t && <ListRow label="Pausado" trailing={<Switch label="Pausado" checked={paused} onChange={setPaused} />} />}

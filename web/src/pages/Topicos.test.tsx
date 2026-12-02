@@ -6,8 +6,9 @@ import type { Topic } from "../api/types";
 import { appCtx, mockFetch, renderApp } from "../test/fixtures";
 import { Topicos } from "./Topicos";
 
-const gpu: Topic = { id: 7, name: "Placa de vídeo", path: "Informática / Placas", max_price_cents: 600000, urgent: true, paused: false, all: ["rtx"], any: [], none: [] };
-const book: Topic = { id: 8, name: "Livros de Go", path: "", max_price_cents: null, urgent: false, paused: true, all: ["go"], any: [], none: [] };
+const gpu: Topic = { id: 7, name: "Placa de vídeo", path: "Informática / Placas", max_price_cents: 600000, min_price_cents: null, urgent: true, paused: false, all: ["rtx"], any: [], none: [] };
+const ps5: Topic = { id: 9, name: "PS5", path: "", max_price_cents: 400000, min_price_cents: 200000, urgent: true, paused: false, all: ["ps5"], any: [], none: [] };
+const book: Topic = { id: 8, name: "Livros de Go", path: "", max_price_cents: null, min_price_cents: null, urgent: false, paused: true, all: ["go"], any: [], none: [] };
 
 const withTopics = (topics: Topic[]) => mockFetch((url) => (url === "/api/topics" ? { body: { topics } } : {}));
 
@@ -19,6 +20,14 @@ describe("Topicos", () => {
     expect(row.textContent).toContain("Informática / Placas");
     expect(row.textContent).toContain("Avisa na hora · até R$ 6.000");
     expect(screen.getByRole("button", { name: /Livros de Go/ }).textContent).toContain("Só no resumo");
+  });
+
+  it("shows the minimum with the ceiling, or alone", async () => {
+    const floorOnly: Topic = { ...book, id: 10, name: "Consoles", paused: false, urgent: true, max_price_cents: null, min_price_cents: 150000 };
+    withTopics([ps5, floorOnly]);
+    renderApp(<Topicos />);
+    expect((await screen.findByRole("button", { name: /PS5/ })).textContent).toContain("Avisa na hora · de R$ 2.000 até R$ 4.000");
+    expect(screen.getByRole("button", { name: /Consoles/ }).textContent).toContain("Avisa na hora · a partir de R$ 1.500");
   });
 
   it("dims a paused topic and says so", async () => {

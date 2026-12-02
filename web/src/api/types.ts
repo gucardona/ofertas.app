@@ -45,11 +45,12 @@ export interface DealsResponse {
 
 export type DealStatus = "confirmed" | "review";
 
-/** What the person wants to hear about. `max_price_cents` null means no ceiling. */
+/** What the person wants to hear about. `max_price_cents` null means no ceiling and `min_price_cents` null no floor. */
 export interface TopicInput {
   name: string;
   path: string;
   max_price_cents: number | null;
+  min_price_cents: number | null;
   urgent: boolean;
   paused: boolean;
   all: string[];

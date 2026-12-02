@@ -7,8 +7,17 @@ import { TopicSheet } from "../features/topics/TopicSheet";
 import { formatReais } from "../lib/money";
 import { ListGroup, ListRow } from "../ui/ListGroup";
 
+/** The price part of the summary: "até R$ 6.000", "a partir de R$ 1.500" or "de R$ 2.000 até R$ 4.000". */
+const priceRange = (t: Topic) => {
+  const min = t.min_price_cents ? formatReais(t.min_price_cents) : "";
+  const max = t.max_price_cents ? formatReais(t.max_price_cents) : "";
+  if (min && max) return `de ${min} até ${max}`;
+  if (min) return `a partir de ${min}`;
+  return max ? `até ${max}` : "";
+};
+
 /** "Avisa na hora · até R$ 6.000" */
-const summary = (t: Topic) => [t.urgent ? "Avisa na hora" : "Só no resumo", t.max_price_cents ? `até ${formatReais(t.max_price_cents)}` : ""].filter(Boolean).join(" · ");
+const summary = (t: Topic) => [t.urgent ? "Avisa na hora" : "Só no resumo", priceRange(t)].filter(Boolean).join(" · ");
 
 /** The topics: what the person wants to hear about. A row opens its sheet; the + creates one. */
 export function Topicos() {
