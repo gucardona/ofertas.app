@@ -9,7 +9,7 @@ import { appCtx, bodyOf, mockFetch as rawMockFetch } from "../test/fixtures";
 import { ToastProvider } from "../ui/Toast";
 import { Settings } from "./Settings";
 
-const settings: SettingsData = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 12, review_daily_cap: 60, digest_configured: true };
+const settings: SettingsData = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 12, review_daily_cap: 60, digest_configured: true, ended_ttl_days: 3 };
 
 /** Answers GET /api/settings with `settings` (or `over` of it), and everything else with `reply`. */
 function mockFetch(reply: Parameters<typeof rawMockFetch>[0] = {}, over: Partial<SettingsData> = {}) {
@@ -194,11 +194,12 @@ describe("Settings, avisos", () => {
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 
-  it("is split into the groups Conta and Notificações", async () => {
+  it("is split into the groups Conta, Ofertas and Notificações", async () => {
     mockFetch();
     renderSettings();
-    expect((await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent)).toEqual(["Conta", "Notificações"]);
+    expect((await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent)).toEqual(["Conta", "Ofertas", "Notificações"]);
     expect(screen.getByRole("region", { name: "Conta" }).contains(screen.getByRole("button", { name: "Sair" }))).toBe(true);
+    expect(screen.getByRole("region", { name: "Ofertas" }).contains(await screen.findByLabelText("Ofertas encerradas"))).toBe(true);
     expect(screen.getByRole("region", { name: "Notificações" }).contains(await screen.findByLabelText("Hora do resumo"))).toBe(true);
   });
 
@@ -260,6 +261,17 @@ describe("Settings, avisos", () => {
     const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
     expect(fetch.mock.calls[put][0]).toBe("/api/settings");
     expect(bodyOf(fetch, put)).toEqual({ digest_enabled: false });
+  });
+
+  it("has the Ofertas group with the ended-deals limit, and saves a change", async () => {
+    const fetch = mockFetch({ body: {} }, { ended_ttl_days: 7 });
+    const user = renderSettings();
+    expect(screen.getByRole("heading", { level: 2, name: "Ofertas" })).toBeTruthy();
+    const select = (await screen.findByLabelText("Ofertas encerradas")) as HTMLSelectElement;
+    expect(select.value).toBe("7");
+    await user.selectOptions(select, "Nunca esconder");
+    const put = fetch.mock.calls.findIndex((c) => c[1]?.method === "PUT");
+    expect(bodyOf(fetch, put)).toEqual({ ended_ttl_days: 0 });
   });
 
   it("changing the hour sends it when the field is left", async () => {

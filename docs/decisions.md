@@ -6,6 +6,7 @@ Every lasting decision about ofertas.app, newest first, with a link to where it 
 
 | Date | Decision | Where |
 |---|---|---|
+| 2026-12-01 | Ended deals have a time limit per person (migration `0007`): `users.ended_ttl_days`, 0 to 30, 3 by default, 0 never hides; Ajustes "Ofertas encerradas". It only hides the deal from that person's list, topic filter and review count. Housekeeping also deletes deals that ended more than 30 days ago, whatever their verdict (matches and posts go by cascade). The end check covers the last 30 days instead of 7 and takes the deals asked longest ago first (`deals.ended_checked_at`), so every Promobit deal gets its turn. Telegram-only deals are still not checked. Extends the 2026-11-30 ended-deals decision. | [design](superpowers/specs/2026-12-01-ended-deals-design.md), [plan](superpowers/plans/2026-12-01-ended-deals.md), #27 |
 | 2026-12-01 | Sources are per person (migration `0006`). `sources` is the catalog; `user_sources` says who follows what and whether the switch is on. A channel is read once while at least one follower has it on, and a post is matched only against the topics of people who follow its source. A new account follows the five shipped sources. Anyone may add a public Telegram channel with a web preview: 10 new channels an hour and 15 followed per person, 200 in the catalog. This replaces the "sources are shared, invite nobody yet" rule of 2026-11-30. | [design](superpowers/specs/2026-11-30-multi-user-design.md), [plan](superpowers/plans/2026-12-01-user-sources.md), #25 |
 
 ## 2026-11

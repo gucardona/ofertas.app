@@ -19,7 +19,7 @@ The first version is being built from the [v1 design](docs/superpowers/specs/202
 
 Accounts are by invitation only. The first account is the administrator. Every other account is made with a single-use invite code that the maintainer generates on the server (`sudo ofertas-invite`); there is no fixed code, and nothing in the app makes an invite.
 
-Per person: topics and their matches, the decisions on them (hidden, confirmed, discarded), the push code (the person's own ntfy topic, shown in Ajustes and replaceable there) and the digest (address, hour, on or off). Nobody sees another person's data: asking for another person's id gives 404.
+Per person: topics and their matches, the decisions on them (hidden, confirmed, discarded), the push code (the person's own ntfy topic, shown in Ajustes and replaceable there) the digest (address, hour, on or off) and how long an ended deal stays in the list (1, 3, 7, 15 or 30 days, or never hidden; 3 by default). An ended deal is hidden from that person after their limit and removed for everyone 30 days after it ended. Nobody sees another person's data: asking for another person's id gives 404.
 
 Also per person: the sources. Each person follows their own channels (a new account follows the five that ship), switches them on and off and can add public Telegram channels that show a preview on the web (`t.me/s/<channel>`), up to 15 followed channels. WhatsApp, groups and private chats do not work. Nobody sees which channels another person follows.
 

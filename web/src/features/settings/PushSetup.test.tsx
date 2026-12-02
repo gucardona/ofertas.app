@@ -5,7 +5,7 @@ import type { Settings } from "../../api/types";
 import { mockFetch, renderApp } from "../../test/fixtures";
 import { PushSetup } from "./PushSetup";
 
-const s: Settings = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 0, review_daily_cap: 60, digest_configured: true };
+const s: Settings = { digest_enabled: true, digest_hour: 20, digest_to: "", account_email: "ana@example.com", push_topic: "codigo-da-ana", ntfy_server: "https://ntfy.sh", review_calls_today: 0, review_daily_cap: 60, digest_configured: true, ended_ttl_days: 3 };
 
 function setup(over: Partial<Settings> = {}) {
   const r = renderApp(<PushSetup s={{ ...s, ...over }} />);

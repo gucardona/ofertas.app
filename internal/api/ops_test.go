@@ -93,6 +93,84 @@ func TestHousekeepingPrunesOldDealsAndShortLinks(t *testing.T) {
 	}
 }
 
+// TestHousekeepingPrunesDealsEndedMoreThan30DaysAgo checks that an ended deal goes 30 days after it ended whatever its
+// verdict, with its matches and posts, while a running "yes" deal and a recently ended one stay.
+func TestHousekeepingPrunesDealsEndedMoreThan30DaysAgo(t *testing.T) {
+	app := apitest.New(t)
+	db := app.Server().DB
+	stamp := func(d time.Duration) string { return time.Now().UTC().Add(-d).Format("2006-01-02T15:04:05Z") }
+	day := 24 * time.Hour
+	for _, q := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at, ended_at) VALUES (1, 'a', 'ended long ago, yes', 'https://x/', ?, ?)`, []any{stamp(29 * day), stamp(31 * day)}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (2, 'b', 'running, yes', 'https://x/', ?)`, []any{stamp(29 * day)}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at, ended_at) VALUES (3, 'c', 'ended recently, yes', 'https://x/', ?, ?)`, []any{stamp(29 * day), stamp(5 * day)}},
+		{`INSERT INTO users (id, name, email, password_hash) VALUES (1, 'Ana', 'ana@example.com', 'x')`, nil},
+		{`INSERT INTO topics (id, name, user_id) VALUES (1, 'T', 1)`, nil},
+		{`INSERT INTO matches (deal_id, topic_id, verdict, decided_by) VALUES (1, 1, 'yes', 'rules'), (2, 1, 'yes', 'rules'), (3, 1, 'yes', 'rules')`, nil},
+		{`INSERT INTO deal_posts (deal_id, source_id, post_id, url, posted_at, seen_at) VALUES (1, 1, 'p1', 'https://x/', ?, ?), (2, 1, 'p2', 'https://x/', ?, ?)`,
+			[]any{stamp(day), stamp(day), stamp(day), stamp(day)}},
+	} {
+		if _, err := db.Exec(q.query, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apitest.RunHousekeeping(t, app, func() bool {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals`) == 2
+	})
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals WHERE id IN (2, 3)`); n != 2 {
+		t.Errorf("the running and the recently ended deal must stay, %d of 2 left", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM matches WHERE deal_id = 1`); n != 0 {
+		t.Errorf("%d matches of the removed deal left, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deal_posts WHERE deal_id = 1`); n != 0 {
+		t.Errorf("%d posts of the removed deal left, want 0", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deal_posts WHERE deal_id = 2`); n != 1 {
+		t.Errorf("the running deal lost its post, %d left, want 1", n)
+	}
+}
+
+// TestHousekeepingBoundaryAtExactly30Days checks the edge with a fixed clock: a deal that ended exactly 30 days ago, and
+// a non-yes deal first seen exactly 30 days ago, are kept (the cut is strictly older than 30 days); one second older
+// goes.
+func TestHousekeepingBoundaryAtExactly30Days(t *testing.T) {
+	app := apitest.New(t)
+	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	app.SetNow(func() time.Time { return fixed })
+	db := app.Server().DB
+	layout := "2006-01-02T15:04:05Z"
+	edge := fixed.AddDate(0, 0, -30).Format(layout)
+	over := fixed.AddDate(0, 0, -30).Add(-time.Second).Format(layout)
+	recent := fixed.Add(-time.Hour).Format(layout)
+	for _, q := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at, ended_at) VALUES (1, 'a', 'ended at the edge', 'https://x/', ?, ?)`, []any{recent, edge}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at, ended_at) VALUES (2, 'b', 'ended one second over', 'https://x/', ?, ?)`, []any{recent, over}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (3, 'c', 'no match, seen at the edge', 'https://x/', ?)`, []any{edge}},
+		{`INSERT INTO deals (id, product_key, title, url, first_seen_at) VALUES (4, 'd', 'no match, one second over', 'https://x/', ?)`, []any{over}},
+		{`INSERT INTO short_links (short_url, final_url, resolved_at) VALUES ('https://s/old', 'https://x/', ?)`, []any{fixed.AddDate(0, 0, -8).Format(layout)}},
+	} {
+		if _, err := db.Exec(q.query, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apitest.RunHousekeeping(t, app, func() bool {
+		return apitest.CountRows(t, app, `SELECT COUNT(*) FROM short_links`) == 0
+	})
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals WHERE id IN (1, 3)`); n != 2 {
+		t.Errorf("deals exactly 30 days old must be kept, %d of 2 left", n)
+	}
+	if n := apitest.CountRows(t, app, `SELECT COUNT(*) FROM deals WHERE id IN (2, 4)`); n != 0 {
+		t.Errorf("deals one second past 30 days must go, %d left", n)
+	}
+}
+
 func TestHousekeepingMakesBackupOnlyWhenTheLastIsOld(t *testing.T) {
 	app := apitest.New(t)
 	if len(apitest.Backups(app)) != 0 {

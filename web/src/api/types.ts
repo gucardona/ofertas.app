@@ -76,6 +76,8 @@ export interface Settings {
   review_calls_today: number;
   review_daily_cap: number;
   digest_configured: boolean;
+  /** Days an ended deal stays in the caller's list; 0 means never hide it. */
+  ended_ttl_days: number;
 }
 
 /** The fetch loop, as GET /api/collect returns it. The times are null until the first round ends. */
