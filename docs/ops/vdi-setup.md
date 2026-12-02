@@ -101,6 +101,15 @@ What changes at the next deploy:
 
 **Rollback.** The previous binary refuses a database at version 7. Stop the service, restore `ofertas.db.pre-v6.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0007_ended_ttl.sql` gives the manual way: `ALTER TABLE users DROP COLUMN ended_ttl_days; ALTER TABLE deals DROP COLUMN ended_checked_at; PRAGMA user_version = 6;`, then the previous release. Deals housekeeping already deleted do not come back, and the limits people chose are lost. Do not run any of this without checking first; it touches the production database.
 
+## Deploying the topic minimum price (migration 0008)
+
+What changes at the next deploy:
+
+- Migration `0008_min_price.sql` runs on start. Before it, the server saves `ofertas.db.pre-v7.bak` next to the database.
+- It adds `topics.min_price_cents`, empty for every existing topic, so nothing about current matches changes until someone sets a minimum. A deal with a known price below a topic's minimum is no longer a match for that topic.
+
+**Rollback.** The previous binary refuses a database at version 8. Stop the service, restore `ofertas.db.pre-v7.bak` over the database and deploy the previous release; everything written after the deploy is lost. For a database with no other changes worth keeping, the header of `0008_min_price.sql` gives the manual way: `ALTER TABLE topics DROP COLUMN min_price_cents; PRAGMA user_version = 7;`, then the previous release. The minimums people set are lost. Do not run any of this without checking first; it touches the production database.
+
 ## 3. systemd
 
 ```bash
