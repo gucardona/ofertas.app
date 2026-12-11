@@ -25,6 +25,8 @@ Também por pessoa: as fontes. Cada pessoa segue os próprios canais (uma conta 
 
 A administradora vê as pessoas com conta em Ajustes, em "Administração", e pode remover uma. Remover uma pessoa apaga os tópicos, as ofertas combinadas, as sessões, as fontes que ela segue e o código de convite que ela usou, e não dá para desfazer. Outra administradora e a própria conta da administradora não podem ser removidas. O comando de convite continua no servidor.
 
+A administradora também pode pausar as buscas e definir de quanto em quanto tempo elas rodam, em Ajustes, em "Administração" ("Pausar buscas" e "Intervalo de busca", de 1 minuto a 24 horas). As duas opções valem para todas as pessoas e passam a valer em até um minuto, sem reiniciar. Com as buscas pausadas, nenhuma fonte é lida, a checagem de término não pergunta nada ao Promobit e "Buscar agora" fica desligado; as ofertas já encontradas, o resumo, as notificações delas e a revisão do Claude continuam. Retomar começa uma busca na hora. `OFERTAS_COLLECT=false` continua desligando todas as tarefas de fundo.
+
 Compartilhado por todos: o catálogo de canais e a leitura deles (um canal seguido por várias pessoas é lido uma vez só), as ofertas, a checagem de término, a revisão do Claude com o limite diário, o servidor ntfy e o domínio de envio. Numa instalação nova, a primeira pessoa a se cadastrar vira administradora, então crie essa conta logo depois do primeiro deploy.
 
 ## Stack
@@ -73,7 +75,7 @@ O servidor escuta em `:8001`. Confira com `curl localhost:8001/healthz`. O app w
 | `OFERTAS_DEV` | `false` | permite CORS de `localhost:5173` |
 | `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | onde o listener interno escuta. Ele atende o `ofertas review` e nunca passa pelo proxy. O host deve ser `127.0.0.1`, `::1` ou `localhost` |
 | `OFERTAS_INTERNAL_TOKEN` | vazio | token bearer do listener interno, no mínimo 32 caracteres. Vazio desliga o listener |
-| `OFERTAS_POLL_INTERVAL` | `5m` | de quanto em quanto tempo as fontes são lidas (uma duração do Go, no mínimo `1m`) |
+| `OFERTAS_POLL_INTERVAL` | `5m` | o intervalo padrão entre duas leituras das fontes (uma duração do Go, no mínimo `1m`). O intervalo que a administradora define em Ajustes vale no lugar dele |
 | `OFERTAS_REVIEW_DAILY_CAP` | `60` | máximo de chamadas de revisão do Claude por dia |
 | `OFERTAS_COLLECT` | `true` | `false` desliga as tarefas de fundo (sem ler fontes, sem notificações, sem resumo). Usado nos testes de ponta a ponta |
 | `OFERTAS_PUBLIC_URL` | vazio | o endereço público do app, como `https://ofertas.example`. Vai no botão "Abrir no app" das notificações e no rodapé do resumo. Vazio deixa esses links de fora |
