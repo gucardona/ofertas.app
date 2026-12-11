@@ -6,7 +6,7 @@ import { mockFetch, renderApp } from "../../test/fixtures";
 import { CollectBar, clockOf } from "./CollectBar";
 
 const now = new Date("2026-11-30T17:42:00Z");
-const idle: Collect = { enabled: true, running: false, last_run_at: "2026-11-30T17:40:00Z", next_run_at: "2026-11-30T17:45:00Z" };
+const idle: Collect = { enabled: true, running: false, paused: false, interval_minutes: 5, last_run_at: "2026-11-30T17:40:00Z", next_run_at: "2026-11-30T17:45:00Z" };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -29,6 +29,21 @@ describe("CollectBar", () => {
     renderApp(<CollectBar />);
     expect(await screen.findByText(`Próxima busca às ${clockOf(idle.next_run_at!)} · última há 2 min`)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Buscar agora" })).toHaveProperty("disabled", false);
+  });
+
+  it("says the administrator paused the fetches and does not offer Buscar agora", async () => {
+    serve([{ ...idle, paused: true }]);
+    renderApp(<CollectBar />);
+    expect(await screen.findByText("Buscas pausadas pelo administrador")).toBeTruthy();
+    expect(screen.queryByText(/Próxima busca/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Buscar agora" })).toHaveProperty("disabled", true);
+  });
+
+  it("stays hidden when collection is off, paused or not", async () => {
+    const fetch = serve([{ ...idle, enabled: false, paused: true }]);
+    renderApp(<CollectBar />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByText("Buscas pausadas pelo administrador")).toBeNull();
   });
 
   it("shows the clock as HH:MM", () => {
@@ -65,7 +80,7 @@ describe("CollectBar", () => {
   });
 
   it("is hidden when collection is off on the server", async () => {
-    const fetch = serve([{ enabled: false, running: false, last_run_at: null, next_run_at: null }]);
+    const fetch = serve([{ enabled: false, running: false, paused: false, interval_minutes: 5, last_run_at: null, next_run_at: null }]);
     const { container } = renderApp(<CollectBar />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(container.querySelector(".collect-bar")).toBeNull();

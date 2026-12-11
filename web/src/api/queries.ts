@@ -32,6 +32,7 @@ export function useEvents(enabled: boolean) {
       timer = setTimeout(async () => {
         void qc.invalidateQueries({ queryKey: ["data"] });
         void qc.invalidateQueries({ queryKey: ["me"] });
+        void qc.invalidateQueries({ queryKey: ["collect"] });
       }, 150);
     };
 
