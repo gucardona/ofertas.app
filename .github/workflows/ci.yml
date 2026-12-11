@@ -11,7 +11,7 @@ permissions:
 env:
   # The 1.27 series always resolves to its latest patch release, which carries the standard-library
   # security fixes (govulncheck flagged net/http issues fixed in 1.27.2). The go.mod directive is only a floor.
-  GO_VERSION: "1.27"
+  GO_VERSION: "1.27.5"
 
 jobs:
   # Backend unit and integration tests (internal/api starts the server with a real SQLite through httptest).
