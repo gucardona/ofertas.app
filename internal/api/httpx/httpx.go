@@ -45,6 +45,22 @@ func (s *Env) Handle(h HandlerFunc) http.Handler {
 	})
 }
 
+// AdminOnly runs next only for an administrator, read from the database on every request so that a change of role
+// counts at once; anyone else gets 403.
+func (s *Env) AdminOnly(next HandlerFunc) HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var admin bool
+		err := s.DB.QueryRowContext(r.Context(), `SELECT is_admin FROM users WHERE id = ?`, UserIDFrom(r.Context())).Scan(&admin)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			return ErrForbidden
+		}
+		return next(w, r)
+	}
+}
+
 // WriteError writes an APIError as is, sql.ErrNoRows as a 404, and logs any other error as a 500
 // with a generic message.
 func (s *Env) WriteError(w http.ResponseWriter, r *http.Request, err error) {
