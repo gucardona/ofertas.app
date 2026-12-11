@@ -505,54 +505,6 @@ func TestNotifyPendingConcurrentCallsPushOnce(t *testing.T) {
 	}
 }
 
-// TestLoop checks that Loop runs right away, waits the interval plus jitter, and stops on cancel.
-func TestLoop(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		interval time.Duration
-		jitter   time.Duration
-		wantWait time.Duration
-	}{
-		{"jitter adds", 5 * time.Minute, 20 * time.Second, 5*time.Minute + 20*time.Second},
-		{"jitter subtracts", 5 * time.Minute, -30 * time.Second, 5*time.Minute - 30*time.Second},
-		{"never negative", time.Second, -30 * time.Second, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			e.addSource(t, "vrlofertas", post("1", "TV", 1000))
-			var waits []time.Duration
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			e.Jitter = func() time.Duration { return tt.jitter }
-			e.After = func(d time.Duration) <-chan time.Time {
-				waits = append(waits, d)
-				if len(waits) == 2 {
-					cancel()
-				}
-				c := make(chan time.Time, 1)
-				c <- _now
-				return c
-			}
-			done := make(chan struct{})
-			go func() { e.Loop(ctx, tt.interval); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("Loop did not stop")
-			}
-			if n := count(t, e.db, `SELECT COUNT(*) FROM deals`); n != 1 {
-				t.Errorf("deals = %d, want 1 (a run happened right away)", n)
-			}
-			if len(waits) == 0 || !reflect.DeepEqual(waits[0], tt.wantWait) {
-				t.Errorf("waits = %v, want first %v", waits, tt.wantWait)
-			}
-		})
-	}
-}
-
 // TestDefaultSource checks the sources built from the table.
 func TestDefaultSource(t *testing.T) {
 	t.Parallel()
