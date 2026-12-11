@@ -93,6 +93,13 @@ describe("useEvents", () => {
     expect(meRefreshes()).toBe(1);
   });
 
+  it("a notice also refreshes the fetch state, so the bar follows a pause made in another tab", async () => {
+    const { es, invalidate } = setup();
+    act(() => es.onmessage?.());
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(invalidate.mock.calls.some(([f]) => JSON.stringify(f?.queryKey) === '["collect"]')).toBe(true);
+  });
+
   it("the first open refreshes nothing, a reconnect refreshes everything", async () => {
     const { es, meRefreshes } = setup();
     act(() => es.onopen?.());

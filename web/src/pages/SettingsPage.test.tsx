@@ -37,11 +37,13 @@ beforeEach(() => {
 
 describe("Settings", () => {
   it("shows the Administração group with the people to an administrator only", async () => {
-    const fetch = rawMockFetch((url, init) => (url === "/api/settings" && init.method === "GET" ? { body: settings } : url === "/api/users" ? { body: { users: [{ id: 1, name: "Ana Souza", email: "ana@example.com", is_admin: true, created_at: "2026-11-30T10:00:00Z" }] } } : {}));
+    const fetch = rawMockFetch((url, init) => (url === "/api/settings" && init.method === "GET" ? { body: settings } : url === "/api/collect" ? { body: { enabled: true, running: false, paused: false, interval_minutes: 5, last_run_at: null, next_run_at: null } } : url === "/api/users" ? { body: { users: [{ id: 1, name: "Ana Souza", email: "ana@example.com", is_admin: true, created_at: "2026-11-30T10:00:00Z" }] } } : {}));
     renderSettings(appCtx({ isAdmin: true }));
     expect(screen.getByRole("heading", { level: 2, name: "Administração" })).toBeTruthy();
     expect(await screen.findByText("Remove também os tópicos e o histórico. Não dá para desfazer.")).toBeTruthy();
     expect(fetch.mock.calls.some((c) => c[0] === "/api/users")).toBe(true);
+    expect(await screen.findByRole("switch", { name: "Pausar buscas" })).toBeTruthy();
+    expect(screen.getByLabelText("Intervalo de busca")).toBeTruthy();
   });
 
   it("shows no Administração group, and never asks for the people, to anyone else", async () => {
@@ -50,6 +52,9 @@ describe("Settings", () => {
     await screen.findByText("Consultas do app hoje: 12 de 60");
     expect(screen.queryByRole("heading", { name: "Administração" })).toBeNull();
     expect(fetch.mock.calls.some((c) => c[0] === "/api/users")).toBe(false);
+    expect(screen.queryByRole("switch", { name: "Pausar buscas" })).toBeNull();
+    expect(screen.queryByLabelText("Intervalo de busca")).toBeNull();
+    expect(fetch.mock.calls.some((c) => c[0] === "/api/collect")).toBe(false);
   });
 
   it("has a single h1 and shows who you are", () => {

@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -19,6 +20,10 @@ type fakeCollector struct {
 	looping bool
 	runErr  error
 	runs    int
+	// cfg is the canned fetch configuration, cfgErr the error Config returns.
+	cfg    radar.CollectConfig
+	cfgErr error
+	wakes  int
 }
 
 // Status returns the canned status.
@@ -26,6 +31,12 @@ func (f *fakeCollector) Status() (radar.Status, bool) { return f.status, f.loopi
 
 // RunNow counts the call and returns the canned error.
 func (f *fakeCollector) RunNow() error { f.runs++; return f.runErr }
+
+// Config returns the canned configuration.
+func (f *fakeCollector) Config(context.Context) (radar.CollectConfig, error) { return f.cfg, f.cfgErr }
+
+// Wake counts the call.
+func (f *fakeCollector) Wake() { f.wakes++ }
 
 // serve runs one request through the handler h of a Handler over c.
 func serve(t *testing.T, c Collector, method string) (*httptest.ResponseRecorder, map[string]any) {
@@ -69,6 +80,16 @@ func TestGet(t *testing.T) {
 			give: &fakeCollector{},
 			want: map[string]any{"enabled": false, "running": false, "last_run_at": nil, "next_run_at": nil},
 		},
+		{
+			name: "paused, every 90 seconds rounds up",
+			give: &fakeCollector{looping: true, cfg: radar.CollectConfig{Paused: true, Interval: 90 * time.Second}},
+			want: map[string]any{"enabled": true, "paused": true, "interval_minutes": float64(2)},
+		},
+		{
+			name: "every 30 minutes",
+			give: &fakeCollector{looping: true, cfg: radar.CollectConfig{Interval: 30 * time.Minute}},
+			want: map[string]any{"paused": false, "interval_minutes": float64(30)},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +118,7 @@ func TestRun(t *testing.T) {
 		{name: "started", wantStatus: http.StatusAccepted},
 		{name: "too soon", give: radar.ErrTooSoon, wantStatus: http.StatusTooManyRequests, wantMessage: "Aguarde um minuto para buscar de novo."},
 		{name: "collection off", give: radar.ErrNotRunning, wantStatus: http.StatusConflict, wantMessage: "A busca automática está desligada neste servidor."},
+		{name: "paused", give: radar.ErrPaused, wantStatus: http.StatusConflict, wantMessage: "As buscas estão pausadas."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -25,6 +25,8 @@ Also per person: the sources. Each person follows their own channels (a new acco
 
 The administrator lists the people with an account in Ajustes, under "Administração", and can remove one. Removing a person deletes their topics, matches, sessions, followed sources and the invite code they used, and cannot be undone. Another administrator and the administrator's own account cannot be removed. The invite command still lives on the server.
 
+The administrator can also pause the fetches and set how often they run, in Ajustes, under "Administração" ("Pausar buscas" and "Intervalo de busca", from 1 minute to 24 hours). The two settings are for everyone and take effect within a minute, with no restart. While paused, no source is fetched, the end check asks Promobit nothing and "Buscar agora" is off; the deals already found, the digest, the pushes for them and the Claude review go on. Resuming starts a round at once. `OFERTAS_COLLECT=false` still turns every background job off.
+
 Shared by everyone: the catalog of channels and their fetching (a channel followed by several people is read once), the deals, the end check, the Claude review with its daily cap, the ntfy server and the sending domain. On a fresh install the first person to sign up becomes the administrator, so create that account right after the first deploy.
 
 ## Stack
@@ -73,7 +75,7 @@ The server listens on `:8001`. Check it with `curl localhost:8001/healthz`. The 
 | `OFERTAS_DEV` | `false` | allows CORS from `localhost:5173` |
 | `OFERTAS_INTERNAL_ADDR` | `127.0.0.1:8101` | where the internal listener binds. It serves `ofertas review` and is never proxied. The host must be `127.0.0.1`, `::1` or `localhost` |
 | `OFERTAS_INTERNAL_TOKEN` | empty | bearer token of the internal listener, at least 32 characters. Empty turns the listener off |
-| `OFERTAS_POLL_INTERVAL` | `5m` | how often the sources are fetched (a Go duration, at least `1m`) |
+| `OFERTAS_POLL_INTERVAL` | `5m` | the default time between two fetch rounds (a Go duration, at least `1m`). The interval the administrator sets in Ajustes overrides it |
 | `OFERTAS_REVIEW_DAILY_CAP` | `60` | the most Claude review calls in one day |
 | `OFERTAS_COLLECT` | `true` | `false` turns the background jobs off (no fetching, no pushes, no digest). Used by the end-to-end tests |
 | `OFERTAS_PUBLIC_URL` | empty | the public address of the app, such as `https://ofertas.example`. Used for the "Abrir no app" button of the pushes and the footer of the digest. Empty leaves those links out |

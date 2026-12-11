@@ -1,6 +1,7 @@
 package radar
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -49,9 +50,15 @@ func (r *Radar) Status() (Status, bool) {
 }
 
 // RunNow asks the fetch loop to start a round now instead of at its next time. While a round is running it does
-// nothing more: the request is not queued for after it. It returns ErrNotRunning when the loop is not running
-// and ErrTooSoon when the previous manual request was less than a minute ago.
+// nothing more: the request is not queued for after it. It returns ErrNotRunning when the loop is not running,
+// ErrPaused when the fetches are paused and ErrTooSoon when the previous manual request was less than a minute ago.
 func (r *Radar) RunNow() error {
+	if _, ok := r.Status(); !ok {
+		return ErrNotRunning
+	}
+	if r.paused(context.Background()) {
+		return ErrPaused
+	}
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
 	if !r.state.looping {
@@ -106,4 +113,13 @@ func (r *Radar) endRound(wait time.Duration) {
 	defer r.stateMu.Unlock()
 	now := r.now()
 	r.state.status = Status{LastRunAt: now, NextRunAt: now.Add(wait)}
+}
+
+// setNextRun records when the next automatic round starts, after a change of the interval moved it.
+func (r *Radar) setNextRun(t time.Time) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if !r.state.status.Running {
+		r.state.status.NextRunAt = t
+	}
 }

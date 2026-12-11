@@ -21,8 +21,8 @@ func New(env *httpx.Env) *Handler { return &Handler{Env: env} }
 // Routes registers the people routes on mux; user wraps the handlers that need a signed-in person. Both routes are
 // for the administrator only.
 func (h *Handler) Routes(mux *http.ServeMux, user func(httpx.HandlerFunc) http.Handler) {
-	mux.Handle("GET /api/users", user(h.adminOnly(h.list)))
-	mux.Handle("DELETE /api/users/{id}", user(h.adminOnly(h.remove)))
+	mux.Handle("GET /api/users", user(h.AdminOnly(h.list)))
+	mux.Handle("DELETE /api/users/{id}", user(h.AdminOnly(h.remove)))
 }
 
 // errSelf is the 409 for an administrator who tries to remove themselves.
@@ -30,23 +30,6 @@ var errSelf = httpx.ErrConflict("Você não pode remover a si mesmo.")
 
 // errAdmin is the 409 for an attempt to remove an administrator.
 var errAdmin = httpx.ErrConflict("Não dá para remover um administrador.")
-
-// adminOnly runs next only for an administrator, read from the database on every request so that a change of role
-// counts at once.
-func (h *Handler) adminOnly(next httpx.HandlerFunc) httpx.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) error {
-		var admin bool
-		err := h.DB.QueryRowContext(r.Context(), `SELECT is_admin FROM users WHERE id = ?`,
-			httpx.UserIDFrom(r.Context())).Scan(&admin)
-		if err != nil {
-			return err
-		}
-		if !admin {
-			return httpx.ErrForbidden
-		}
-		return next(w, r)
-	}
-}
 
 // personDTO is a person as the list shows them: nothing beyond who they are and when they joined.
 type personDTO struct {

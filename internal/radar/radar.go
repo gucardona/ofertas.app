@@ -123,24 +123,24 @@ func DefaultSource(s SourceRow) source.Source {
 	return nil
 }
 
-// Loop runs RunOnce right away and then once per interval, plus or minus up to 30 seconds so the requests do not
-// fall on the same second, until ctx is cancelled. RunNow starts the next round early.
+// Loop runs RunOnce right away and then once per interval after the end of the last round, plus or minus up to
+// 30 seconds so the requests do not fall on the same second, until ctx is cancelled. The interval is the default:
+// one saved in the settings table replaces it, and a pause saved there stops the rounds, both read again at least
+// every minute. RunNow and Wake start the next round early.
 func (r *Radar) Loop(ctx context.Context, interval time.Duration) {
 	wake := r.startLoop()
 	defer r.stopLoop()
-	for {
+	var last time.Time
+	var jitter time.Duration
+	for r.awaitRound(ctx, wake, interval, last, jitter) {
 		r.beginRound()
 		if err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			r.Log.Error("fetch round", "err", err)
 		}
-		wait := max(interval+r.jitter(), 0)
+		jitter = r.jitter()
+		wait := max(r.loopConfig(ctx, interval).Interval+jitter, 0)
 		r.endRound(wait)
-		select {
-		case <-ctx.Done():
-			return
-		case <-r.after(wait):
-		case <-wake:
-		}
+		last = r.now()
 	}
 }
 

@@ -53,13 +53,15 @@ export function CollectBar({ pollRunningMs = 2_000, pollIdleMs = 30_000 }: { pol
   }
 
   const busy = running || asking;
-  const text = busy || !c.next_run_at || !c.last_run_at
+  const text = c.paused
+    ? "Buscas pausadas pelo administrador"
+    : busy || !c.next_run_at || !c.last_run_at
     ? "Buscando…"
     : `Próxima busca às ${clockOf(c.next_run_at)} · última ${since(c.last_run_at)}`;
   return (
     <div className="collect-bar">
       <p className="meta" aria-live="polite">{text}</p>
-      <button type="button" className="chip" disabled={busy} onClick={() => void runNow()}>{busy ? "Buscando…" : "Buscar agora"}</button>
+      <button type="button" className="chip" disabled={busy || c.paused} onClick={() => void runNow()}>{busy ? "Buscando…" : "Buscar agora"}</button>
     </div>
   );
 }

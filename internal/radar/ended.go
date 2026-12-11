@@ -30,8 +30,12 @@ func (r *Radar) offerStatus(ctx context.Context, url string) (string, error) {
 // post and a "yes" or "maybe" match, first seen in the last 30 days and not ended yet, at most 50 per call, the ones
 // asked longest ago first (never asked first), so every deal gets its turn. Each page asked gets
 // ended_checked_at, a failed fetch included (a removed offer must not stay first in line), and a deal whose offer is
-// FINISHED also gets ended_at. A fetch cut short by a cancelled ctx stamps nothing.
+// FINISHED also gets ended_at. A fetch cut short by a cancelled ctx stamps nothing. While the fetches are paused
+// it asks nothing.
 func (r *Radar) CheckEnded(ctx context.Context) error {
+	if r.paused(ctx) {
+		return nil
+	}
 	now := r.now().UTC()
 	rows, err := r.DB.QueryContext(ctx,
 		`SELECT d.id, MIN(p.url)

@@ -94,6 +94,10 @@ export interface Settings {
 export interface Collect {
   enabled: boolean;
   running: boolean;
+  /** Whether the administrator paused the fetches. */
+  paused: boolean;
+  /** Minutes between two rounds. */
+  interval_minutes: number;
   last_run_at: string | null;
   next_run_at: string | null;
 }
